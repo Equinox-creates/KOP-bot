@@ -5,11 +5,11 @@ import {
   AlertTriangle,
   ArrowRight,
   Briefcase,
-  Camera,
   Check,
   CheckCircle2,
   Copy,
   ExternalLink,
+  Info,
   LayoutDashboard,
   Loader2,
   Menu,
@@ -25,11 +25,13 @@ import {
   Shield,
   ShieldAlert,
   SlidersHorizontal,
+  Upload,
   UserMinus,
   UserPlus,
   X,
 } from 'lucide-react';
 import { BotImage } from './components/BotImage';
+import { CreditsView } from './components/CreditsView';
 import { InviteModal } from './components/InviteModal';
 import { MediaModal } from './components/MediaModal';
 import { ModuleEditorModal } from './components/ModuleEditorModal';
@@ -45,7 +47,7 @@ import type {
   ToastMessage,
 } from './types';
 
-type TabId = 'dashboard' | 'general' | 'monitor' | 'actions' | 'setup';
+type TabId = 'dashboard' | 'general' | 'monitor' | 'actions' | 'setup' | 'credits';
 
 interface ModuleMeta {
   key: ModuleKey;
@@ -128,6 +130,7 @@ const NAV_ITEMS: Array<{
   { id: 'monitor', label: 'Monitor', icon: Activity },
   { id: 'actions', label: 'Modules', icon: SlidersHorizontal },
   { id: 'setup', label: 'Configuration', icon: Shield },
+  { id: 'credits', label: 'Credits', icon: Info },
 ];
 
 const DEFAULT_PROFILE: ProfileData = {
@@ -597,7 +600,7 @@ export default function App() {
     <div className="space-y-6 pb-20">
       {/* Main Bot Identity Card */}
       <section className="rounded-2xl bg-[#16181c] border border-[#25282f] overflow-hidden">
-        <div className="h-36 sm:h-44 w-full bg-[#111215] relative">
+        <div className="h-36 sm:h-44 w-full bg-[#111215] relative group">
           <BotImage
             src={displayBanner}
             alt="Bot profile banner"
@@ -607,19 +610,49 @@ export default function App() {
           {displayBanner && (
             <div className="absolute inset-0 bg-gradient-to-t from-[#16181c]/80 via-transparent to-transparent" />
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveModal('banner');
+              setTempMediaUrl(editForm.bannerUrl || displayBanner);
+            }}
+            aria-label="Upload or change bot banner"
+            title="Change banner"
+            className="absolute top-3 right-3 h-8 px-2.5 rounded-lg bg-[#0e0f11]/80 hover:bg-[#16181c] border border-white/15 backdrop-blur-sm text-[#eceef2] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Change banner</span>
+          </button>
         </div>
 
         <div className="px-6 pb-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14 relative z-10">
             <div className="flex items-end gap-4 min-w-0">
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-[#16181c] bg-[#1c1f25] overflow-hidden shrink-0">
-                <BotImage
-                  src={displayAvatar}
-                  alt="Bot avatar"
-                  className="w-full h-full object-cover"
-                  skeletonClassName="w-full h-full"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModal('avatar');
+                  setTempMediaUrl(editForm.avatarUrl || displayAvatar);
+                }}
+                aria-label="Upload or change bot avatar"
+                title="Change avatar"
+                className="group relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-[#16181c] bg-[#1c1f25] shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#5865f2]"
+              >
+                <div className="w-full h-full rounded-full overflow-hidden">
+                  <BotImage
+                    src={displayAvatar}
+                    alt="Bot avatar"
+                    className="w-full h-full object-cover"
+                    skeletonClassName="w-full h-full"
+                  />
+                </div>
+                <span className="absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <Upload className="w-5 h-5 text-white" />
+                </span>
+                <span className="absolute bottom-0.5 right-0.5 w-7 h-7 rounded-full bg-[#23262d] group-hover:bg-[#5865f2] border-2 border-[#16181c] text-[#eceef2] flex items-center justify-center transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                </span>
+              </button>
 
               <div className="pb-1.5 min-w-0">
                 <h2 className="text-xl sm:text-2xl font-semibold text-[#eceef2] tracking-tight truncate">
@@ -802,21 +835,24 @@ export default function App() {
           }}
           className="group rounded-2xl bg-[#16181c] border border-[#25282f] hover:border-[#343942] p-5 flex items-center gap-4 text-left transition-colors cursor-pointer"
         >
-          <div className="relative w-16 h-16 rounded-full border border-[#2c303a] overflow-hidden bg-[#111215] shrink-0">
-            <BotImage
-              src={editForm.avatarUrl}
-              alt="Bot avatar"
-              className="w-full h-full object-cover"
-              skeletonClassName="w-full h-full"
-            />
-            <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-              <Camera className="w-4 h-4 text-white" />
+          <div className="relative w-16 h-16 shrink-0">
+            <div className="w-full h-full rounded-full border border-[#2c303a] overflow-hidden bg-[#111215]">
+              <BotImage
+                src={editForm.avatarUrl}
+                alt="Bot avatar"
+                className="w-full h-full object-cover"
+                skeletonClassName="w-full h-full"
+              />
+            </div>
+            <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#23262d] group-hover:bg-[#5865f2] border-2 border-[#16181c] text-[#eceef2] flex items-center justify-center transition-colors">
+              <Upload className="w-3 h-3" />
             </span>
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-[#eceef2]">Avatar image</p>
-            <p className="text-xs text-[#7c838e] mt-0.5">512x512 px recommended</p>
+            <p className="text-xs text-[#7c838e] mt-0.5">Click to upload or paste URL · 512x512 px</p>
           </div>
+          <Upload className="w-4 h-4 text-[#7c838e] group-hover:text-[#eceef2] shrink-0 transition-colors" />
         </button>
 
         <button
@@ -827,21 +863,24 @@ export default function App() {
           }}
           className="group rounded-2xl bg-[#16181c] border border-[#25282f] hover:border-[#343942] p-5 flex items-center gap-4 text-left transition-colors cursor-pointer"
         >
-          <div className="relative w-28 h-16 rounded-lg border border-[#2c303a] overflow-hidden bg-[#111215] shrink-0">
-            <BotImage
-              src={editForm.bannerUrl}
-              alt="Bot banner"
-              className="w-full h-full object-cover"
-              skeletonClassName="w-full h-full"
-            />
-            <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-              <Camera className="w-4 h-4 text-white" />
+          <div className="relative w-28 h-16 shrink-0">
+            <div className="w-full h-full rounded-lg border border-[#2c303a] overflow-hidden bg-[#111215]">
+              <BotImage
+                src={editForm.bannerUrl}
+                alt="Bot banner"
+                className="w-full h-full object-cover"
+                skeletonClassName="w-full h-full"
+              />
+            </div>
+            <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#23262d] group-hover:bg-[#5865f2] border-2 border-[#16181c] text-[#eceef2] flex items-center justify-center transition-colors">
+              <Upload className="w-3 h-3" />
             </span>
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-[#eceef2]">Banner image</p>
-            <p className="text-xs text-[#7c838e] mt-0.5">600x240 px recommended</p>
+            <p className="text-xs text-[#7c838e] mt-0.5">Click to upload or paste URL · 600x240 px</p>
           </div>
+          <Upload className="w-4 h-4 text-[#7c838e] group-hover:text-[#eceef2] shrink-0 transition-colors" />
         </button>
       </div>
 
@@ -1308,6 +1347,7 @@ export default function App() {
           {activeTab === 'monitor' && renderMonitor()}
           {activeTab === 'actions' && renderActions()}
           {activeTab === 'setup' && renderSetup()}
+          {activeTab === 'credits' && <CreditsView />}
         </main>
       </div>
 
