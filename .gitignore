@@ -4,5 +4,11 @@ dist/
 coverage/
 .DS_Store
 *.log
-.env*
+.env
+.env.*
 !.env.example
+profile.json
+modules.json
+yt.json
+yt_tracker_data.json
+*.local

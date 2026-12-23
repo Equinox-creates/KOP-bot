@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const DATA_FILE = path.join(process.cwd(), 'yt_tracker_data.json');
-const CHANNEL_HANDLE = '@kopofficiai';
-const DISCORD_CHANNEL_ID = '1435153705497264198';
+const CHANNEL_HANDLE = process.env.YOUTUBE_CHANNEL_HANDLE || '@kopofficiai';
+const DISCORD_CHANNEL_ID = process.env.YOUTUBE_ANNOUNCE_CHANNEL_ID || '1435153705497264198';
 
 interface YTData {
   lastVideoId: string | null;

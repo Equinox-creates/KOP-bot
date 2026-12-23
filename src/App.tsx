@@ -1,102 +1,261 @@
-import React, { useEffect, useState } from 'react';
-import { Bot, QrCode, Copy, Trash2, LogIn, LogOut, KeyRound, ExternalLink, Activity, Plus, AlertCircle, LayoutDashboard, Terminal, Shield, Zap, Menu, X, CheckCircle2, MessageSquare, Briefcase, Camera, Image as ImageIcon, Upload, Info, Database, Cpu, Network, Server, Clock, Settings, AlertTriangle, Save, Power, Pen } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Briefcase,
+  Camera,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  LayoutDashboard,
+  Loader2,
+  Menu,
+  MessageSquare,
+  Pen,
+  Plus,
+  Power,
+  RotateCcw,
+  Save,
+  Send,
+  Settings,
+  Shield,
+  ShieldAlert,
+  SlidersHorizontal,
+  UserMinus,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { BotImage } from './components/BotImage';
+import { InviteModal } from './components/InviteModal';
+import { MediaModal } from './components/MediaModal';
+import { ModuleEditorModal } from './components/ModuleEditorModal';
+import type {
+  GuildSummary,
+  ModuleConfig,
+  ModuleKey,
+  ModulesMap,
+  MonitorData,
+  ProfileData,
+  ServerData,
+  ToastMessage,
+} from './types';
 
-interface BotInfo {
-  username?: string;
-  tag?: string;
-  id?: string;
-  avatarUrl?: string | null;
+type TabId = 'dashboard' | 'general' | 'monitor' | 'actions' | 'setup';
+
+interface ModuleMeta {
+  key: ModuleKey;
+  title: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+  triggerEndpoint?: string;
+  triggerMethod?: 'GET' | 'POST';
+  triggerLabel?: string;
+  autoLabel?: string;
 }
 
-interface ServerData {
-  status: string;
-  bot: BotInfo | null;
-  hasToken: boolean;
-  appUrl: string;
-}
+const MODULE_LIST: ModuleMeta[] = [
+  {
+    key: 'verification',
+    title: 'Verification',
+    description: 'Posts the CAPTCHA verification wall with a button for new members.',
+    icon: Shield,
+    triggerEndpoint: '/api/send_verification',
+    triggerMethod: 'POST',
+    triggerLabel: 'Send embed',
+  },
+  {
+    key: 'help',
+    title: 'Help & Tickets',
+    description: 'Posts the support desk embed that opens private ticket channels.',
+    icon: MessageSquare,
+    triggerEndpoint: '/api/trigger-help',
+    triggerMethod: 'GET',
+    triggerLabel: 'Send embed',
+  },
+  {
+    key: 'production',
+    title: 'Production Team',
+    description: 'Posts the recruitment prompt that creates application channels.',
+    icon: Briefcase,
+    triggerEndpoint: '/api/trigger-production',
+    triggerMethod: 'GET',
+    triggerLabel: 'Send embed',
+  },
+  {
+    key: 'welcome',
+    title: 'Welcome Message',
+    description: 'Automatically greets new members when they join the server.',
+    icon: UserPlus,
+    triggerEndpoint: '/api/trigger-welcome',
+    triggerMethod: 'GET',
+    triggerLabel: 'Send test',
+  },
+  {
+    key: 'honeypot',
+    title: 'Honeypot Log',
+    description: 'Alert format posted to your log channel when an unverified user triggers the trap.',
+    icon: ShieldAlert,
+    autoLabel: 'Automatic on ban',
+  },
+  {
+    key: 'member_joined_log',
+    title: 'Member Joined Log',
+    description: 'Log format posted with moderation actions whenever someone joins.',
+    icon: UserPlus,
+    autoLabel: 'Automatic on join',
+  },
+  {
+    key: 'member_left_log',
+    title: 'Member Left Log',
+    description: 'Log format posted with audit context whenever someone leaves or is removed.',
+    icon: UserMinus,
+    autoLabel: 'Automatic on leave',
+  },
+];
 
-interface MonitorData {
-  success: boolean;
-  uptime: number;
-  memory: {
-    rss: number;
-    heapTotal: number;
-    heapUsed: number;
-  };
-  bot: {
-    ping: number;
-    guilds: number;
-    users: number;
-    channels: number;
-  } | null;
-}
+const NAV_ITEMS: Array<{
+  id: TabId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+  { id: 'general', label: 'Profile', icon: Settings },
+  { id: 'monitor', label: 'Monitor', icon: Activity },
+  { id: 'actions', label: 'Modules', icon: SlidersHorizontal },
+  { id: 'setup', label: 'Configuration', icon: Shield },
+];
+
+const DEFAULT_PROFILE: ProfileData = {
+  username: '',
+  tag: '',
+  avatarUrl: '',
+  bannerUrl: '',
+  description:
+    'Manage your Discord bot identity, automated embeds, server connections, and runtime status from one place.',
+};
+
+const ENV_ROWS: Array<{
+  key: keyof NonNullable<ServerData['envStatus']>;
+  label: string;
+  required?: boolean;
+}> = [
+  { key: 'DISCORD_BOT_TOKEN', label: 'Bot token for Discord login', required: true },
+  { key: 'APP_URL', label: 'Public URL for keep-alive pings' },
+  { key: 'DISCORD_CLIENT_ID', label: 'Fallback OAuth client ID for invites' },
+  { key: 'DISCORD_LOG_CHANNEL_ID', label: 'Override default log channel ID' },
+  { key: 'DISCORD_HONEYPOT_CHANNEL_ID', label: 'Override honeypot channel ID' },
+  { key: 'DISCORD_VERIFIED_ROLE_ID', label: 'Override verified role ID' },
+  { key: 'YOUTUBE_CHANNEL_HANDLE', label: 'Override tracked YouTube handle' },
+];
+
+const formatUptime = (seconds: number) => {
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hrs >= 24) {
+    const days = Math.floor(hrs / 24);
+    return `${days}d ${hrs % 24}h`;
+  }
+  return `${hrs}h ${mins}m`;
+};
+
+const triggerHaptic = (pattern: number | number[] = 40) => {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Ignore unsupported devices
+  }
+};
 
 export default function App() {
   const [data, setData] = useState<ServerData | null>(null);
   const [monitorData, setMonitorData] = useState<MonitorData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [showInviteModal, setShowInviteModal] = useState(false);
-  const [guilds, setGuilds] = useState<any[]>([]);
-  const fetchGuilds = async () => {
-    try {
-      const res = await fetch('/api/guilds');
-      const data = await res.json();
-      if (data.success) {
-        setGuilds(data.guilds);
-      }
-    } catch(e) {}
-  };
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [toggling, setToggling] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Profile Studio State
-  const defaultProfile = {
-    username: '',
-    tag: '',
-    avatarUrl: '',
-    bannerUrl: '',
-    description: 'Welcome to the control center. This dashboard provides a clean interface to manage your bot\'s core functionalities.'
-  };
-  const [profileData, setProfileData] = useState(defaultProfile);
-  const [editForm, setEditForm] = useState(defaultProfile);
-  const [isSaving, setIsSaving] = useState(false);
+  // Invite Hub & Guilds
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [guilds, setGuilds] = useState<GuildSummary[]>([]);
+  const [guildsLoading, setGuildsLoading] = useState(false);
+
+  // Profile State
+  const [profileData, setProfileData] = useState<ProfileData>(DEFAULT_PROFILE);
+  const [editForm, setEditForm] = useState<ProfileData>(DEFAULT_PROFILE);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isProfileLoaded, setIsProfileLoaded] = useState(false);
 
-  // Modals & Navigation Guards
-  const [activeModal, setActiveModal] = useState<'avatar' | 'banner' | null>(null);
-  const [modulesConfig, setModulesConfig] = useState<any>(null);
-  const [editModuleForm, setEditModuleForm] = useState<any>(null);
-  const [activeModuleEdit, setActiveModuleEdit] = useState<string | null>(null);
+  // Modules State
+  const [modulesConfig, setModulesConfig] = useState<ModulesMap | null>(null);
+  const [activeModuleEdit, setActiveModuleEdit] = useState<ModuleKey | null>(null);
+  const [editModuleForm, setEditModuleForm] = useState<ModuleConfig | null>(null);
   const [isSavingModule, setIsSavingModule] = useState(false);
+  const [triggeringKey, setTriggeringKey] = useState<ModuleKey | null>(null);
+
+  // Media Modal & Guards
+  const [activeModal, setActiveModal] = useState<'avatar' | 'banner' | null>(null);
   const [tempMediaUrl, setTempMediaUrl] = useState('');
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
-  const [pendingTab, setPendingTab] = useState<string | null>(null);
+  const [pendingTab, setPendingTab] = useState<TabId | null>(null);
 
-  // Robust, exact check to prevent false positives on load
-  const hasUnsavedChanges = isProfileLoaded && (
-    profileData.username !== editForm.username ||
-    profileData.tag !== editForm.tag ||
-    profileData.avatarUrl !== editForm.avatarUrl ||
-    profileData.bannerUrl !== editForm.bannerUrl ||
-    profileData.description !== editForm.description
-  );
+  // Feedback
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [copiedKeepalive, setCopiedKeepalive] = useState(false);
+
+  const showToast = useCallback((kind: ToastMessage['kind'], text: string) => {
+    const id = Date.now();
+    setToast({ id, kind, text });
+    setTimeout(() => {
+      setToast((current) => (current?.id === id ? null : current));
+    }, 3200);
+  }, []);
+
+  const hasUnsavedChanges =
+    isProfileLoaded &&
+    (profileData.username !== editForm.username ||
+      profileData.tag !== editForm.tag ||
+      profileData.avatarUrl !== editForm.avatarUrl ||
+      profileData.bannerUrl !== editForm.bannerUrl ||
+      profileData.description !== editForm.description);
+
+  const fetchGuilds = useCallback(async () => {
+    setGuildsLoading(true);
+    try {
+      const res = await fetch('/api/guilds');
+      const json = await res.json();
+      if (json.success && Array.isArray(json.guilds)) {
+        setGuilds(json.guilds);
+      } else {
+        setGuilds([]);
+      }
+    } catch {
+      setGuilds([]);
+    } finally {
+      setGuildsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const fetchInitData = async () => {
+    const loadInit = async () => {
       try {
         const [profileRes, modulesRes] = await Promise.all([
           fetch('/api/profile'),
-          fetch('/api/modules')
+          fetch('/api/modules'),
         ]);
-        const json = await profileRes.json();
+        const profileJson = await profileRes.json();
         const modulesJson = await modulesRes.json();
-        if (json.success && json.data) {
-          const merged = {
-            username: json.data.username || '',
-            tag: json.data.tag || '',
-            avatarUrl: json.data.avatarUrl || '',
-            bannerUrl: json.data.bannerUrl || '',
-            description: json.data.description || defaultProfile.description
+        if (profileJson.success && profileJson.data) {
+          const merged: ProfileData = {
+            username: profileJson.data.username || '',
+            tag: profileJson.data.tag || '',
+            avatarUrl: profileJson.data.avatarUrl || '',
+            bannerUrl: profileJson.data.bannerUrl || '',
+            description: profileJson.data.description || DEFAULT_PROFILE.description,
           };
           setProfileData(merged);
           setEditForm(merged);
@@ -105,12 +264,12 @@ export default function App() {
           setModulesConfig(modulesJson.data);
         }
       } catch (err) {
-        console.error("Failed to load initial data", err);
+        console.error('Failed to load initial data', err);
       } finally {
         setIsProfileLoaded(true);
       }
     };
-    fetchInitData();
+    loadInit();
   }, []);
 
   useEffect(() => {
@@ -118,69 +277,63 @@ export default function App() {
       try {
         const [resStatus, resMonitor] = await Promise.all([
           fetch('/api/status'),
-          fetch('/api/monitor')
+          fetch('/api/monitor'),
         ]);
-        const json = await resStatus.json();
-        const monitorJson = await resMonitor.json();
-        
+        const json: ServerData = await resStatus.json();
+        const monitorJson: MonitorData = await resMonitor.json();
         setData(json);
         if (monitorJson.success) {
           setMonitorData(monitorJson);
         }
-        
-        // Only update profile defaults if no custom name is set
-        if (json.bot) {
-          setProfileData(prev => {
-            if (!prev.username) {
-              return {
-                ...prev,
-                username: json.bot.username || 'Discord Bot Console',
-                tag: json.bot.tag ? `@${json.bot.tag}` : 'bot#0000',
-                avatarUrl: json.bot.avatarUrl || '',
-                bannerUrl: json.bot.bannerUrl || ''
-              };
-            }
-            return prev;
-          });
-          setEditForm(prevEdit => {
-            if (!prevEdit.username) {
-              return {
-                ...prevEdit,
-                username: json.bot.username || 'Discord Bot Console',
-                tag: json.bot.tag ? `@${json.bot.tag}` : 'bot#0000',
-                avatarUrl: json.bot.avatarUrl || '',
-                bannerUrl: json.bot.bannerUrl || ''
-              };
-            }
-            return prevEdit;
-          });
-        }
 
-      } catch (err: any) {
-        if (err.name !== 'TypeError' || err.message !== 'Failed to fetch') {
-          console.error("Failed to fetch bot status", err);
+        if (json.bot) {
+          setProfileData((prev) =>
+            prev.username
+              ? prev
+              : {
+                  ...prev,
+                  username: json.bot?.username || 'Discord Bot',
+                  tag: json.bot?.tag ? `@${json.bot.tag}` : '',
+                  avatarUrl: prev.avatarUrl || json.bot?.avatarUrl || '',
+                  bannerUrl: prev.bannerUrl || json.bot?.bannerUrl || '',
+                }
+          );
+          setEditForm((prev) =>
+            prev.username
+              ? prev
+              : {
+                  ...prev,
+                  username: json.bot?.username || 'Discord Bot',
+                  tag: json.bot?.tag ? `@${json.bot.tag}` : '',
+                  avatarUrl: prev.avatarUrl || json.bot?.avatarUrl || '',
+                  bannerUrl: prev.bannerUrl || json.bot?.bannerUrl || '',
+                }
+          );
         }
+      } catch {
+        // Silently retry on next interval
       } finally {
-        setLoading(false);
+        setStatusLoading(false);
       }
     };
+
     fetchStatus();
     const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
-    if (activeModal || showUnsavedDialog) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
-    }
-  }, [activeModal, showUnsavedDialog]);
+    const locked = Boolean(activeModal || showUnsavedDialog || showInviteModal || activeModuleEdit);
+    document.body.style.overflow = locked ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [activeModal, showUnsavedDialog, showInviteModal, activeModuleEdit]);
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (hasUnsavedChanges) {
-        if (navigator.vibrate) navigator.vibrate(200);
+        triggerHaptic(30);
         e.preventDefault();
         e.returnValue = '';
       }
@@ -189,11 +342,11 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasUnsavedChanges]);
 
-  const handleTabClick = (tabId: string) => {
+  const handleTabClick = (tabId: TabId) => {
     if (hasUnsavedChanges && tabId !== activeTab) {
       setPendingTab(tabId);
       setShowUnsavedDialog(true);
-      if (navigator.vibrate) navigator.vibrate(200);
+      triggerHaptic(30);
     } else {
       setActiveTab(tabId);
       setMobileMenuOpen(false);
@@ -201,807 +354,907 @@ export default function App() {
   };
 
   const toggleBot = async (action: 'start' | 'stop') => {
+    triggerHaptic(45);
+    setToggling(true);
     try {
-      setLoading(true);
       await fetch('/api/bot/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action })
+        body: JSON.stringify({ action }),
       });
-      // Will be refreshed by the next 5s interval, or we can fetch manually
       const res = await fetch('/api/status');
-      const json = await res.json();
+      const json: ServerData = await res.json();
       setData(json);
-    } catch (err) {
-      console.error("Failed to toggle bot:", err);
+      showToast('info', action === 'start' ? 'Starting bot connection.' : 'Bot stopped.');
+    } catch {
+      showToast('error', 'Could not update bot state.');
     } finally {
-      setLoading(false);
+      setToggling(false);
     }
   };
 
-  const openModuleEdit = (modKey: string) => {
-    setActiveModuleEdit(modKey);
-    setEditModuleForm({ ...modulesConfig[modKey] });
+  const openInviteModal = () => {
+    setShowInviteModal(true);
+    if (data?.bot) {
+      fetchGuilds();
+    } else {
+      setGuilds([]);
+    }
   };
-  
+
+  const handleLeaveGuild = async (guildId: string, guildName: string) => {
+    try {
+      const res = await fetch(`/api/guilds/${guildId}/leave`, { method: 'POST' });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        showToast('success', `Removed bot from ${guildName}.`);
+        await fetchGuilds();
+      } else {
+        showToast('error', json.error || `Failed to leave ${guildName}.`);
+      }
+    } catch {
+      showToast('error', `Failed to leave ${guildName}.`);
+    }
+  };
+
+  const saveProfile = async () => {
+    setIsSavingProfile(true);
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editForm),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setProfileData(editForm);
+        showToast('success', 'Profile saved.');
+      } else {
+        showToast('error', json.error || 'Failed to save profile.');
+      }
+    } catch {
+      showToast('error', 'Failed to save profile.');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  const openModuleEdit = (key: ModuleKey) => {
+    if (!modulesConfig) return;
+    setActiveModuleEdit(key);
+    setEditModuleForm({ ...modulesConfig[key] });
+  };
+
   const saveModuleChanges = async () => {
-    if (!activeModuleEdit || !editModuleForm) return;
+    if (!activeModuleEdit || !editModuleForm || !modulesConfig) return;
     setIsSavingModule(true);
     try {
-      const newConfig = { ...modulesConfig, [activeModuleEdit]: editModuleForm };
+      const nextConfig: ModulesMap = {
+        ...modulesConfig,
+        [activeModuleEdit]: editModuleForm,
+      };
       const res = await fetch('/api/modules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newConfig)
+        body: JSON.stringify(nextConfig),
       });
-      if (res.ok) {
-        setModulesConfig(newConfig);
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setModulesConfig(json.data || nextConfig);
         setActiveModuleEdit(null);
+        setEditModuleForm(null);
+        showToast('success', 'Module configuration saved.');
+      } else {
+        showToast('error', json.error || 'Failed to save module configuration.');
       }
-    } catch (err) {
-      alert('Failed to save module config');
+    } catch {
+      showToast('error', 'Failed to save module configuration.');
     } finally {
       setIsSavingModule(false);
     }
   };
 
-  const saveChanges = async () => {
-    setIsSaving(true);
+  const triggerModule = async (mod: ModuleMeta) => {
+    if (!mod.triggerEndpoint) return;
+    setTriggeringKey(mod.key);
     try {
-      const res = await fetch('/api/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editForm)
-      });
-      if (res.ok) {
-        setProfileData(editForm);
-      }
-    } catch (err) {
-      alert('Failed to save profile');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const openModal = (type: 'avatar' | 'banner') => {
-    setActiveModal(type);
-    setTempMediaUrl(type === 'avatar' ? editForm.avatarUrl : editForm.bannerUrl);
-  };
-
-  const confirmModal = () => {
-    setEditForm(prev => ({
-      ...prev,
-      [activeModal === 'avatar' ? 'avatarUrl' : 'bannerUrl']: tempMediaUrl
-    }));
-    setActiveModal(null);
-  };
-
-  const triggerApi = async (endpoint: string, method: string = 'GET') => {
-    try {
-      const res = await fetch(endpoint, { method });
-      const resData = await res.json();
-      if (resData.success) {
-        alert("Success: " + resData.message);
+      const res = await fetch(mod.triggerEndpoint, { method: mod.triggerMethod || 'POST' });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        showToast('success', json.message || `${mod.title} sent.`);
       } else {
-        alert("Response: " + (resData.error || resData.message || JSON.stringify(resData)));
+        showToast('error', json.error || json.message || 'Action failed.');
       }
-    } catch (err) {
-      alert("Failed to trigger API.");
+    } catch {
+      showToast('error', 'Request failed.');
+    } finally {
+      setTriggeringKey(null);
     }
   };
 
-  const navItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'general', label: 'General Settings', icon: Settings },
-    { id: 'monitor', label: 'System Monitor', icon: Activity },
-    { id: 'actions', label: 'Bot Actions', icon: Terminal },
-    { id: 'setup', label: 'Configuration', icon: Shield },
-  ];
+  const botOnline = Boolean(data?.bot);
+  const displayAvatar = profileData.avatarUrl || data?.bot?.avatarUrl || '';
+  const displayBanner = profileData.bannerUrl || data?.bot?.bannerUrl || '';
+  const displayName = profileData.username || data?.bot?.username || 'Discord Bot';
+  const currentTabLabel = NAV_ITEMS.find((item) => item.id === activeTab)?.label || 'Overview';
+  const keepaliveUrl = data?.appUrl
+    ? `${data.appUrl.replace(/\/$/, '')}/api/keepalive`
+    : 'https://your-host.example/api/keepalive';
 
-  const renderContent = () => {
-    if (activeTab === 'dashboard') {
-      return (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-24">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 flex flex-col justify-between relative overflow-hidden group">
-              {profileData.avatarUrl ? (
-                <div 
-                  className="absolute top-0 right-0 w-32 h-32 opacity-20 mix-blend-screen pointer-events-none transition-transform group-hover:scale-110 duration-500"
-                  style={{ 
-                    backgroundImage: `url(${profileData.avatarUrl})`,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
-                    maskImage: 'radial-gradient(circle at top right, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 70%)',
-                    WebkitMaskImage: 'radial-gradient(circle at top right, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 70%)'
-                  }}
+  const statusTone = botOnline
+    ? 'text-[#23a55a]'
+    : data?.status?.toLowerCase().includes('connect')
+      ? 'text-[#f0b232]'
+      : 'text-[#949ba4]';
+
+  const activeModuleTitle =
+    MODULE_LIST.find((m) => m.key === activeModuleEdit)?.title || 'Module';
+
+  const copyKeepalive = async () => {
+    try {
+      await navigator.clipboard.writeText(keepaliveUrl);
+      setCopiedKeepalive(true);
+      showToast('success', 'Keep-alive URL copied.');
+      setTimeout(() => setCopiedKeepalive(false), 2000);
+    } catch {
+      showToast('error', 'Could not copy URL.');
+    }
+  };
+
+  const renderDashboard = () => (
+    <div className="space-y-6 pb-20">
+      {/* Main Bot Identity Card */}
+      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] overflow-hidden">
+        <div className="h-36 sm:h-44 w-full bg-[#111215] relative">
+          <BotImage
+            src={displayBanner}
+            alt="Bot profile banner"
+            className="w-full h-full object-cover"
+            skeletonClassName="w-full h-full"
+          />
+          {displayBanner && (
+            <div className="absolute inset-0 bg-gradient-to-t from-[#16181c]/80 via-transparent to-transparent" />
+          )}
+        </div>
+
+        <div className="px-6 pb-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14 relative z-10">
+            <div className="flex items-end gap-4 min-w-0">
+              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-[#16181c] bg-[#1c1f25] overflow-hidden shrink-0">
+                <BotImage
+                  src={displayAvatar}
+                  alt="Bot avatar"
+                  className="w-full h-full object-cover"
+                  skeletonClassName="w-full h-full"
                 />
-              ) : (
-                <div className="absolute top-0 right-0 p-4 opacity-10 transform translate-x-4 -translate-y-4 group-hover:scale-110 transition-transform">
-                  <div className="w-24 h-24 rounded-full skeleton-loader" />
-                </div>
-              )}
-              <div className="relative z-10 w-full">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-purple-50 text-sm font-medium mb-1">Bot Status</p>
-                    <div className="flex items-center gap-2">
-                      <div className={`w-2.5 h-2.5 rounded-full ${data?.bot ? 'bg-purple-100 shadow-[0_0_10px_rgba(255,255,255,0.8)]' : 'bg-zinc-600'}`} />
-                      <h3 className="text-2xl font-bold text-purple-50">{data?.status || 'Loading...'}</h3>
-                    </div>
-                  </div>
-                  {data?.hasToken && (
-                    <button 
-                      onClick={() => {
-                        try { if (navigator.vibrate) navigator.vibrate([200]); } catch(e){}
-                        toggleBot(data.bot ? 'stop' : 'start');
-                      }}
-                      disabled={loading}
-                      className={`p-3 rounded-full transition-all border ${data.bot ? 'bg-red-500/10 border-red-500/20 text-red-500 hover:bg-red-500/20' : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-500 hover:bg-emerald-500/20'} disabled:opacity-50`}
-                      title={data.bot ? 'Stop Bot' : 'Start Bot'}
-                    >
-                      <Power className="w-6 h-6" />
-                    </button>
-                  )}
-                </div>
               </div>
-            </div>
-            
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 flex flex-col justify-between">
-              <div>
-                <p className="text-purple-50 text-sm font-medium mb-1">Identity</p>
-                <h3 className="text-2xl font-bold text-purple-50 truncate">{profileData.username || 'N/A'}</h3>
-                <p className="text-purple-50 text-sm mt-1">{profileData.tag || 'Offline'}</p>
-              </div>
-            </div>
 
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 flex flex-col justify-between">
-              <div>
-                <p className="text-purple-50 text-sm font-medium mb-1">Uptime Protection</p>
-                <h3 className="text-2xl font-bold text-purple-50">Active</h3>
-                <p className="text-purple-50 text-sm mt-1">/api/keepalive enabled</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl relative overflow-hidden group">
-            <div 
-              className={`absolute top-0 left-0 w-full h-32 md:h-40 pointer-events-none transition-all duration-700 ${!profileData.bannerUrl ? "skeleton-loader" : "bg-[#160a33]"}`}
-              style={{
-                backgroundImage: profileData.bannerUrl ? `url(${profileData.bannerUrl})` : 'linear-gradient(to bottom, rgba(32,14,74,0.4), transparent)',
-                backgroundSize: 'cover',
-                backgroundPosition: 'center'
-              }}
-            >
-              <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#121212]/80 to-[#121212]" />
-            </div>
-            
-            <div className="relative p-6 md:p-10 flex flex-col md:flex-row items-center md:items-start gap-8 z-10">
-              <div className="shrink-0 relative mt-4 md:mt-0">
-                <div className="w-32 h-32 rounded-full border-4 border-[#121212] shadow-[0_0_40px_rgba(88,28,135,0.2)] bg-[#160a33] flex items-center justify-center overflow-hidden relative">
-                  {profileData.avatarUrl ? (
-                    <img 
-                      src={profileData.avatarUrl} 
-                      alt="Bot Avatar" 
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Bot className="w-12 h-12 text-purple-50" />
-                  )}
-                </div>
-                <div className={`absolute bottom-2 right-2 w-5 h-5 rounded-full border-4 border-[#121212] ${data?.bot ? 'bg-purple-100 shadow-[0_0_10px_rgba(255,255,255,0.5)]' : 'bg-zinc-600'}`} />
-              </div>
-              
-              <div className="flex-1 text-center md:text-left mt-0 md:mt-4">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#200e4a]/50 text-purple-50 border border-purple-800/50/50 text-xs font-medium mb-3 backdrop-blur-sm">
-                  <Activity className="w-3.5 h-3.5 text-purple-50" /> KOP Official Bot
-                </div>
-                <h2 className="text-3xl font-bold text-purple-50 tracking-tight mb-2">
-                  {profileData.username || 'Discord Bot Console'}
+              <div className="pb-1.5 min-w-0">
+                <h2 className="text-xl sm:text-2xl font-semibold text-[#eceef2] tracking-tight truncate">
+                  {displayName}
                 </h2>
-                <p className="text-purple-50 max-w-xl leading-relaxed mb-8 whitespace-pre-wrap">
-                  {profileData.description}
-                </p>
-                
-                <div className="flex flex-wrap items-center justify-center md:justify-start gap-3">
-                  {data?.bot ? (
-                    <button 
-                      onClick={() => { fetchGuilds(); setShowInviteModal(true); }}
-                      className="inline-flex items-center gap-2 bg-[#200e4a] hover:bg-[#2b1366] text-purple-50 px-6 py-2.5 rounded-2xl font-medium transition-colors shadow-lg cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4 text-purple-50" />
-                      Add to Server
-                    </button>
-                  ) : (
-                    <div className="inline-flex items-center gap-2 bg-[#160a33] text-purple-50 px-6 py-2.5 rounded-2xl font-medium cursor-not-allowed">
-                      <Plus className="w-4 h-4 text-purple-50" />
-                      Add to Server
-                    </div>
-                  )}
-                  
-                  {data && !data.hasToken && (
-                    <div className="inline-flex items-center gap-2 bg-[#200e4a]/50 text-purple-50 border border-purple-800/50 px-6 py-2.5 rounded-2xl font-medium">
-                      <KeyRound className="w-4 h-4 text-purple-50" />
-                      Token Required
-                    </div>
+                <div className="flex items-center gap-2 text-xs text-[#949ba4] mt-0.5 flex-wrap">
+                  <span className={statusTone}>
+                    {statusLoading ? 'Checking status...' : data?.status || 'Offline'}
+                  </span>
+                  {profileData.tag && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-[#7c838e] truncate">{profileData.tag}</span>
+                    </>
                   )}
                 </div>
               </div>
             </div>
-          </div>
-          
-          <div className="mt-8">
-            <h3 className="text-lg font-bold text-purple-50 mb-4 flex items-center gap-2">
-              <Zap className="w-5 h-5 text-purple-50" /> Quick Shortcuts
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {[
-                { id: 'general', title: 'General Settings', icon: Settings, desc: 'Manage identity and presence' },
-                { id: 'monitor', title: 'System Monitor', icon: Activity, desc: 'View live memory and ping stats' },
-                { id: 'actions', title: 'Bot Actions', icon: Terminal, desc: 'Trigger manual events & embeds' },
-              ].map(shortcut => (
+
+            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={openInviteModal}
+                className="h-10 px-4 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                Add to Server
+              </button>
+
+              {data?.hasToken && (
                 <button
-                  key={shortcut.id}
-                  onClick={() => handleTabClick(shortcut.id)}
-                  className="bg-[#0e071f] hover:bg-[#1a1a1a] border border-purple-900/30 hover:border-purple-800/50 rounded-3xl p-5 text-left transition-all group flex flex-col gap-3 cursor-pointer"
+                  type="button"
+                  onClick={() => toggleBot(botOnline ? 'stop' : 'start')}
+                  disabled={toggling || statusLoading}
+                  title={botOnline ? 'Take bot offline' : 'Bring bot online'}
+                  aria-label={botOnline ? 'Take bot offline' : 'Bring bot online'}
+                  className={`h-10 px-3.5 rounded-lg border text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                    botOnline
+                      ? 'bg-[#1c1f25] border-[#343942] text-[#f2787b] hover:bg-[#da373c]/15 hover:border-[#da373c]/40'
+                      : 'bg-[#1c1f25] border-[#343942] text-[#4ec87f] hover:bg-[#23a55a]/15 hover:border-[#23a55a]/40'
+                  }`}
                 >
-                  <div className="w-10 h-10 bg-[#160a33] border border-purple-900/40 rounded-2xl flex items-center justify-center group-hover:scale-110 group-hover:bg-[#200e4a] transition-all shadow-lg">
-                    <shortcut.icon className="w-5 h-5 text-purple-50" />
-                  </div>
-                  <div>
-                    <h4 className="text-purple-50 font-bold tracking-wide">{shortcut.title}</h4>
-                    <p className="text-purple-300/70 text-sm mt-1 leading-relaxed">{shortcut.desc}</p>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    if (activeTab === 'general') {
-      return (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-24">
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold text-purple-50 mb-2">General Settings</h2>
-            <p className="text-purple-300/70 text-sm md:text-base">Manage your bot's core identity and presence.</p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div 
-              onClick={() => openModal('avatar')}
-              className="bg-[#0e071f] border border-purple-900/30 hover:border-purple-800/50 rounded-3xl p-6 flex flex-col items-center justify-center gap-4 cursor-pointer group transition-all text-center"
-            >
-              <div className="relative inline-block">
-                <div className="w-24 h-24 md:w-32 md:h-32 rounded-full border-4 border-purple-900/40 overflow-hidden bg-[#160a33] shrink-0 shadow-xl flex items-center justify-center">
-                  {editForm.avatarUrl ? (
-                    <img src={editForm.avatarUrl} className="w-full h-full object-cover" />
+                  {toggling ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <Bot className="w-12 h-12 text-purple-50" />
+                    <Power className="w-4 h-4" />
                   )}
-                </div>
-                <div className="absolute top-0 right-0 w-8 h-8 md:w-10 md:h-10 bg-zinc-700 group-hover:bg-zinc-600 border-2 border-[#121212] rounded-full flex items-center justify-center shadow-lg transition-colors">
-                  <Camera className="w-4 h-4 md:w-5 md:h-5 text-purple-50" />
-                </div>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-purple-50 mb-1">Bot Avatar</h3>
-                <p className="text-purple-300/70 text-sm">Click to update profile picture</p>
-              </div>
-            </div>
-
-            <div 
-              onClick={() => openModal('banner')}
-              className="bg-[#0e071f] border border-purple-900/30 hover:border-purple-800/50 rounded-3xl p-6 flex flex-col items-center justify-center gap-4 cursor-pointer group transition-all text-center"
-            >
-              <div className="relative inline-block w-full max-w-[200px] md:max-w-[240px]">
-                <div className="w-full h-24 md:h-32 rounded-2xl border-4 border-purple-900/40 overflow-hidden bg-[#160a33] shrink-0 shadow-xl flex items-center justify-center">
-                  {editForm.bannerUrl ? (
-                    <img src={editForm.bannerUrl} className="w-full h-full object-cover" />
-                  ) : (
-                     <ImageIcon className="w-10 h-10 text-purple-50" />
-                  )}
-                </div>
-                <div className="absolute -top-3 -right-3 w-8 h-8 md:w-10 md:h-10 bg-zinc-700 group-hover:bg-zinc-600 border-2 border-[#121212] rounded-full flex items-center justify-center shadow-lg transition-colors z-10">
-                  <Camera className="w-4 h-4 md:w-5 md:h-5 text-purple-50" />
-                </div>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-purple-50 mb-1">Bot Banner</h3>
-                <p className="text-purple-300/70 text-sm">Click to update background</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 md:p-8 space-y-6">
-            <h3 className="text-lg font-bold text-purple-50 border-b border-purple-900/30 pb-4 mb-6">Profile Details</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-purple-50">Bot Name</label>
-                <input 
-                  type="text" 
-                  value={editForm.username}
-                  onChange={(e) => setEditForm({...editForm, username: e.target.value})}
-                  className="w-full bg-[#070312] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:outline-none focus:border-zinc-500 transition-colors"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-purple-50">Role</label>
-                <input 
-                  type="text" 
-                  value={editForm.tag}
-                  onChange={(e) => setEditForm({...editForm, tag: e.target.value})}
-                  className="w-full bg-[#070312] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:outline-none focus:border-zinc-500 transition-colors"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-sm font-medium text-purple-50">Description / About</label>
-              <textarea 
-                value={editForm.description}
-                onChange={(e) => setEditForm({...editForm, description: e.target.value})}
-                rows={4}
-                className="w-full bg-[#070312] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:outline-none focus:border-zinc-500 transition-colors resize-none leading-relaxed"
-              />
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    if (activeTab === 'monitor') {
-      return (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-24">
-          <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-2xl font-bold text-purple-50 mb-2">System Monitor</h2>
-              <p className="text-purple-300/70 text-sm md:text-base">Live statistics and resource usage for your Discord bot.</p>
-            </div>
-            <div className="flex items-center gap-2 px-4 py-2 bg-[#160a33]/80 border border-purple-900/40 rounded-2xl">
-              <div className="w-2 h-2 rounded-full bg-purple-100 animate-pulse" />
-              <span className="text-sm font-medium text-purple-50">Live Sync Active</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 relative overflow-hidden group">
-              <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:scale-110 transition-transform">
-                <Clock className="w-24 h-24 text-purple-50" />
-              </div>
-              <div className="relative z-10">
-                <div className="w-10 h-10 bg-[#160a33] border border-purple-900/40 text-purple-50 rounded-2xl flex items-center justify-center mb-4">
-                  <Clock className="w-5 h-5 text-purple-50" />
-                </div>
-                <p className="text-purple-50 text-sm font-medium mb-1">Process Uptime</p>
-                <h3 className="text-2xl font-bold text-purple-50">
-                  {monitorData ? `${Math.floor(monitorData.uptime / 3600)}h ${Math.floor((monitorData.uptime % 3600) / 60)}m` : '--h --m'}
-                </h3>
-              </div>
-            </div>
-
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 relative overflow-hidden group">
-              <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:scale-110 transition-transform">
-                <Network className="w-24 h-24 text-purple-50" />
-              </div>
-              <div className="relative z-10">
-                <div className="w-10 h-10 bg-[#160a33] border border-purple-900/40 text-purple-50 rounded-2xl flex items-center justify-center mb-4 shadow-[0_0_15px_rgba(255,255,255,0.15)]">
-                  <Network className="w-5 h-5 text-purple-50" />
-                </div>
-                <p className="text-purple-50 text-sm font-medium mb-1">Gateway Ping</p>
-                <h3 className="text-2xl font-bold text-purple-50">
-                  {monitorData?.bot ? `${monitorData.bot.ping}ms` : '---'}
-                </h3>
-              </div>
-            </div>
-
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 relative overflow-hidden group">
-              <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:scale-110 transition-transform">
-                <Server className="w-24 h-24 text-purple-50" />
-              </div>
-              <div className="relative z-10">
-                <div className="w-10 h-10 bg-[#160a33] border border-purple-900/40 text-purple-50 rounded-2xl flex items-center justify-center mb-4">
-                  <Server className="w-5 h-5 text-purple-50" />
-                </div>
-                <p className="text-purple-50 text-sm font-medium mb-1">Guild Count</p>
-                <h3 className="text-2xl font-bold text-purple-50">
-                  {monitorData?.bot ? monitorData.bot.guilds.toLocaleString() : '---'}
-                </h3>
-              </div>
-            </div>
-
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 relative overflow-hidden group">
-              <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:scale-110 transition-transform">
-                <Database className="w-24 h-24 text-purple-50" />
-              </div>
-              <div className="relative z-10">
-                <div className="w-10 h-10 bg-[#160a33] border border-purple-900/40 text-purple-50 rounded-2xl flex items-center justify-center mb-4">
-                  <Database className="w-5 h-5 text-purple-50" />
-                </div>
-                <p className="text-purple-50 text-sm font-medium mb-1">Total Users</p>
-                <h3 className="text-2xl font-bold text-purple-50">
-                  {monitorData?.bot ? monitorData.bot.users.toLocaleString() : '---'}
-                </h3>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 md:p-8">
-            <div className="flex items-center gap-3 mb-8">
-              <div className="w-10 h-10 rounded-2xl bg-[#200e4a] text-purple-50 flex items-center justify-center">
-                <Cpu className="w-5 h-5 text-purple-50" />
-              </div>
-              <h3 className="text-xl font-bold text-purple-50">Memory Usage (RSS)</h3>
-            </div>
-            
-            <div className="relative h-4 bg-[#160a33] rounded-full overflow-hidden border border-purple-900/40 mb-6">
-              <div 
-                className="absolute top-0 left-0 h-full bg-purple-100 transition-all duration-1000 ease-out shadow-[0_0_20px_rgba(255,255,255,0.5)]"
-                style={{ 
-                  width: monitorData 
-                    ? `${Math.min(100, (monitorData.memory.rss / (512 * 1024 * 1024)) * 100)}%` 
-                    : '0%' 
-                }}
-              />
-            </div>
-            
-            <div className="grid grid-cols-3 gap-4 text-center divide-x divide-zinc-800/50">
-              <div>
-                <p className="text-purple-50 text-xs font-medium uppercase tracking-wider mb-1">RSS Alloc</p>
-                <p className="text-purple-50 font-bold text-lg md:text-xl">
-                  {monitorData ? `${(monitorData.memory.rss / 1024 / 1024).toFixed(1)} MB` : '---'}
-                </p>
-              </div>
-              <div>
-                <p className="text-purple-50 text-xs font-medium uppercase tracking-wider mb-1">Heap Total</p>
-                <p className="text-purple-50 font-bold text-lg md:text-xl">
-                  {monitorData ? `${(monitorData.memory.heapTotal / 1024 / 1024).toFixed(1)} MB` : '---'}
-                </p>
-              </div>
-              <div>
-                <p className="text-purple-50 text-xs font-medium uppercase tracking-wider mb-1">Heap Used</p>
-                <p className="text-purple-50 font-bold text-lg md:text-xl">
-                  {monitorData ? `${(monitorData.memory.heapUsed / 1024 / 1024).toFixed(1)} MB` : '---'}
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    if (activeTab === 'actions') {
-      return (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-24">
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold text-purple-50 mb-2">Bot Actions</h2>
-            <p className="text-purple-300/70 text-sm md:text-base">Trigger manual events and embeds in your Discord server.</p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 group">
-              <div className="flex justify-between items-start mb-4">
-                <div className="w-12 h-12 bg-[#200e4a] text-purple-50 rounded-2xl flex items-center justify-center group-hover:bg-[#2b1366] transition-colors">
-                  <Shield className="w-6 h-6 text-purple-50" />
-                </div>
-                <button onClick={() => openModuleEdit('verification')} className="text-purple-300/70 hover:text-purple-50 transition-colors p-2 bg-[#160a33] rounded-xl border border-purple-900/40">
-                  <Pen className="w-4 h-4" />
+                  <span>{botOnline ? 'Go offline' : 'Go online'}</span>
                 </button>
-              </div>
-              <h3 className="text-xl font-bold text-purple-50 mb-2">Verification Setup</h3>
-              <p className="text-purple-50 text-sm mb-6">
-                Send the "{modulesConfig?.verification?.title || 'Are You a Human?'}" verification embed.
-              </p>
-              <button
-                onClick={() => triggerApi('/api/send_verification', 'POST')}
-                disabled={!data?.bot}
-                className="w-full py-3 md:py-2.5 bg-[#200e4a] hover:bg-[#2b1366] text-purple-50 font-bold rounded-2xl transition-colors disabled:opacity-50"
-              >
-                Trigger Verification
-              </button>
+              )}
             </div>
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 group">
-              <div className="flex justify-between items-start mb-4">
-                <div className="w-12 h-12 bg-[#200e4a] text-purple-50 rounded-2xl flex items-center justify-center group-hover:bg-[#2b1366] transition-colors">
-                  <MessageSquare className="w-6 h-6 text-purple-50" />
-                </div>
-                <button onClick={() => openModuleEdit('help')} className="text-purple-300/70 hover:text-purple-50 transition-colors p-2 bg-[#160a33] rounded-xl border border-purple-900/40">
-                  <Pen className="w-4 h-4" />
-                </button>
-              </div>
-              <h3 className="text-xl font-bold text-purple-50 mb-2">Help System</h3>
-              <p className="text-purple-50 text-sm mb-6">
-                Send the Help/Ticket creation embed.
-              </p>
-              <button
-                onClick={() => triggerApi('/api/trigger-help', 'GET')}
-                disabled={!data?.bot}
-                className="w-full py-3 md:py-2.5 bg-[#200e4a] hover:bg-[#2b1366] text-purple-50 font-bold rounded-2xl transition-colors disabled:opacity-50"
-              >
-                Trigger Help Menu
-              </button>
-            </div>
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 group">
-              <div className="flex justify-between items-start mb-4">
-                <div className="w-12 h-12 bg-[#200e4a] text-purple-50 rounded-2xl flex items-center justify-center group-hover:bg-[#2b1366] transition-colors">
-                  <Briefcase className="w-6 h-6 text-purple-50" />
-                </div>
-                <button onClick={() => openModuleEdit('production')} className="text-purple-300/70 hover:text-purple-50 transition-colors p-2 bg-[#160a33] rounded-xl border border-purple-900/40">
-                  <Pen className="w-4 h-4" />
-                </button>
-              </div>
-              <h3 className="text-xl font-bold text-purple-50 mb-2">Production Team</h3>
-              <p className="text-purple-50 text-sm mb-6">
-                Send the Production Team recruitment embed.
-              </p>
-              <button
-                onClick={() => triggerApi('/api/trigger-production', 'GET')}
-                disabled={!data?.bot}
-                className="w-full py-3 md:py-2.5 bg-[#200e4a] hover:bg-[#2b1366] text-purple-50 font-bold rounded-2xl transition-colors disabled:opacity-50"
-              >
-                Trigger Recruitment
-              </button>
-            </div>
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 group">
-              <div className="flex justify-between items-start mb-4">
-                <div className="w-12 h-12 bg-[#200e4a] text-purple-50 rounded-2xl flex items-center justify-center group-hover:bg-[#2b1366] transition-colors">
-                  <span className="text-xl">👋</span>
-                </div>
-                <button onClick={() => openModuleEdit('welcome')} className="text-purple-300/70 hover:text-purple-50 transition-colors p-2 bg-[#160a33] rounded-xl border border-purple-900/40">
-                  <Pen className="w-4 h-4" />
-                </button>
-              </div>
-              <h3 className="text-xl font-bold text-purple-50 mb-2">Welcome Module</h3>
-              <p className="text-purple-50 text-sm mb-6">
-                Send the "{modulesConfig?.welcome?.title || 'Welcome Message'}" embed.
-              </p>
-              <button
-                onClick={() => triggerApi('/api/trigger-welcome', 'GET')}
-                disabled={!data?.bot}
-                className="w-full py-3 md:py-2.5 bg-[#200e4a] hover:bg-[#2b1366] text-purple-50 font-bold rounded-2xl transition-colors disabled:opacity-50"
-              >
-                Test Welcome Embed
-              </button>
-            </div>
-            <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 group">
-              <div className="flex justify-between items-start mb-4">
-                <div className="w-12 h-12 bg-[#200e4a] text-purple-50 rounded-2xl flex items-center justify-center group-hover:bg-[#2b1366] transition-colors">
-                  <AlertCircle className="w-6 h-6 text-purple-50" />
-                </div>
-                <button onClick={() => openModuleEdit('honeypot')} className="text-purple-300/70 hover:text-purple-50 transition-colors p-2 bg-[#160a33] rounded-xl border border-purple-900/40">
-                  <Pen className="w-4 h-4" />
-                </button>
-              </div>
-              <h3 className="text-xl font-bold text-purple-50 mb-2">Honeypot Logs</h3>
-              <p className="text-purple-50 text-sm mb-6">
-                Edit the Honeypot trigger alert format.
-              </p>
-              <button
-                disabled={true}
-                className="w-full py-3 md:py-2.5 bg-[#160a33] text-purple-400/50 font-bold rounded-2xl border border-purple-900/40 cursor-not-allowed"
-              >
-                Auto-Triggered on Ban
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    if (activeTab === 'setup') {
-      return (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-24">
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold text-purple-50 mb-2">System Configuration</h2>
-            <p className="text-purple-300/70 text-sm md:text-base">Important instructions for maintaining your Discord bot.</p>
           </div>
 
-          {data && !data.bot && (
-            <div className="bg-[#0e071f] border border-purple-900/40 rounded-3xl p-6 md:p-8 relative overflow-hidden">
-              <div className="absolute top-0 left-0 w-1 h-full bg-purple-100" />
-              <h3 className="text-xl font-bold text-purple-50 mb-4 flex items-center gap-2">
-                <AlertCircle className="w-6 h-6 text-purple-50" />
-                Action Required: Missing Intents or Token
-              </h3>
-              <div className="text-purple-50 space-y-4">
-                <p className="text-sm md:text-base">Your bot is currently offline. You <strong>must</strong> enable Privileged Intents on the Discord Developer Portal:</p>
-                <ol className="list-decimal list-inside space-y-3 ml-2 md:ml-4 text-purple-50 bg-[#160a33]/50 p-4 md:p-6 rounded-2xl border border-purple-900/30 text-sm md:text-base">
-                  <li>Go to the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer" className="text-purple-50 hover:underline font-bold">Discord Developer Portal</a>.</li>
-                  <li>Select your application and go to the <strong>Bot</strong> tab.</li>
-                  <li>Scroll down to <strong>Privileged Gateway Intents</strong>.</li>
-                  <li>Enable <strong>SERVER MEMBERS INTENT</strong>, <strong>PRESENCE INTENT</strong>, and <strong>MESSAGE CONTENT INTENT</strong>.</li>
-                  <li>Ensure your bot token is pasted securely in the secrets panel.</li>
-                </ol>
+          <p className="mt-5 text-sm text-[#a6acb5] max-w-2xl leading-relaxed whitespace-pre-wrap">
+            {profileData.description}
+          </p>
+
+          {!data?.hasToken && !statusLoading && (
+            <div className="mt-5 pt-4 border-t border-[#25282f] flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-2.5 text-sm text-[#f0b232]">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  Set <code className="font-mono text-xs text-[#eceef2]">DISCORD_BOT_TOKEN</code> in
+                  Secrets or your environment to bring the bot online.
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={() => handleTabClick('setup')}
+                className="text-xs font-medium text-[#eceef2] hover:text-white inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                Open configuration
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
-
-          <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-6 md:p-8">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 rounded-2xl bg-[#200e4a] flex items-center justify-center">
-                <Zap className="w-5 h-5 text-purple-50" />
-              </div>
-              <h3 className="text-xl font-bold text-purple-50">24/7 Hosting Active</h3>
-            </div>
-            
-            <div className="space-y-4 text-purple-50">
-              <p className="text-sm md:text-base">
-                You have successfully set up cron-job.org. Your app will stay online continuously.
-              </p>
-              
-              <div className="bg-[#160a33]/50 rounded-2xl p-4 border border-purple-900/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="w-full md:w-auto overflow-hidden">
-                  <p className="text-xs font-bold text-purple-50 uppercase tracking-wider mb-1">Monitored URL</p>
-                  <code className="text-purple-50 text-xs md:text-sm truncate block w-full">
-                    {data?.appUrl ? `${data.appUrl}/api/keepalive` : 'https://your-url.com/api/keepalive'}
-                  </code>
-                </div>
-                <CheckCircle2 className="w-6 h-6 text-purple-50 shrink-0 hidden md:block" />
-              </div>
-              
-              <p className="text-sm text-purple-300/70">
-                As long as cron-job pings this URL every 5 minutes, Google Cloud Run will keep the instance running.
-              </p>
-            </div>
-          </div>
         </div>
-      );
-    }
-  };
+      </section>
 
-  return (
-    <div className="min-h-screen bg-[#030108] text-purple-50 font-sans flex flex-col md:flex-row selection:bg-purple-100 selection:text-purple-950">
-      
-      {/* Mobile Header */}
-      <div className="md:hidden bg-[#070312] border-b border-purple-900/30 p-4 flex items-center justify-between sticky top-0 z-[50]">
-        <div className="flex items-center gap-3 relative z-10">
-          <div className="w-8 h-8 bg-purple-100 rounded-xl flex items-center justify-center overflow-hidden shrink-0">
-            {profileData.avatarUrl ? (
-              <img src={profileData.avatarUrl} className="w-full h-full object-cover" alt="Logo" />
-            ) : (
-              <div className="w-full h-full skeleton-loader" />
-            )}
-          </div>
-          <span className="font-bold text-purple-50 tracking-wide text-lg">KOP Console</span>
+      {/* Summary Strip */}
+      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#25282f]">
+        <div className="p-5 space-y-1">
+          <p className="text-xs text-[#7c838e]">Gateway latency</p>
+          <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
+            {monitorData?.bot ? `${monitorData.bot.ping} ms` : '—'}
+          </p>
+          <p className="text-xs text-[#6d737c]">
+            {monitorData ? `Process uptime ${formatUptime(monitorData.uptime)}` : 'Waiting for metrics'}
+          </p>
         </div>
-        <button 
-          onClick={() => setMobileMenuOpen(true)} 
-          className="p-2 text-purple-50 bg-[#160a33]/80 hover:bg-[#200e4a] rounded-xl border border-purple-800/50 cursor-pointer relative z-10 transition-colors"
+
+        <div className="p-5 space-y-1">
+          <p className="text-xs text-[#7c838e]">Servers connected</p>
+          <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
+            {monitorData?.bot ? monitorData.bot.guilds.toLocaleString() : '—'}
+          </p>
+          <p className="text-xs text-[#6d737c] tabular-nums">
+            {monitorData?.bot
+              ? `${monitorData.bot.users.toLocaleString()} cached users`
+              : 'Bot currently offline'}
+          </p>
+        </div>
+
+        <div className="p-5 space-y-1">
+          <p className="text-xs text-[#7c838e]">Configured modules</p>
+          <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
+            {MODULE_LIST.length}
+          </p>
+          <p className="text-xs text-[#6d737c]">Verification, tickets, welcome & logs</p>
+        </div>
+      </section>
+
+      {/* Quick Actions */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-medium text-[#949ba4]">Workspace</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {[
+            {
+              id: 'general' as TabId,
+              title: 'Profile & Branding',
+              desc: 'Edit the display name, role text, avatar, banner, and about copy.',
+            },
+            {
+              id: 'actions' as TabId,
+              title: 'Bot Modules',
+              desc: 'Customize embeds, colors, channels, and trigger server prompts.',
+            },
+            {
+              id: 'setup' as TabId,
+              title: 'Configuration',
+              desc: 'Check required environment variables, intents, and keep-alive URL.',
+            },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleTabClick(item.id)}
+              className="group text-left rounded-2xl bg-[#16181c] border border-[#25282f] hover:border-[#343942] p-5 transition-colors flex flex-col justify-between gap-4 cursor-pointer"
+            >
+              <div className="space-y-1.5">
+                <h4 className="text-sm font-semibold text-[#eceef2] flex items-center justify-between gap-2">
+                  <span>{item.title}</span>
+                  <ArrowRight className="w-4 h-4 text-[#6d737c] group-hover:text-[#eceef2] group-hover:translate-x-0.5 transition-all" />
+                </h4>
+                <p className="text-xs text-[#949ba4] leading-relaxed">{item.desc}</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+
+  const renderGeneral = () => (
+    <div className="space-y-6 pb-28 max-w-4xl">
+      <header className="space-y-1">
+        <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Profile</h2>
+        <p className="text-sm text-[#949ba4]">
+          Update how the bot appears on this dashboard.
+        </p>
+      </header>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveModal('avatar');
+            setTempMediaUrl(editForm.avatarUrl);
+          }}
+          className="group rounded-2xl bg-[#16181c] border border-[#25282f] hover:border-[#343942] p-5 flex items-center gap-4 text-left transition-colors cursor-pointer"
         >
-          <Menu className="w-6 h-6 text-purple-50" />
+          <div className="relative w-16 h-16 rounded-full border border-[#2c303a] overflow-hidden bg-[#111215] shrink-0">
+            <BotImage
+              src={editForm.avatarUrl}
+              alt="Bot avatar"
+              className="w-full h-full object-cover"
+              skeletonClassName="w-full h-full"
+            />
+            <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+              <Camera className="w-4 h-4 text-white" />
+            </span>
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#eceef2]">Avatar image</p>
+            <p className="text-xs text-[#7c838e] mt-0.5">512x512 px recommended</p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveModal('banner');
+            setTempMediaUrl(editForm.bannerUrl);
+          }}
+          className="group rounded-2xl bg-[#16181c] border border-[#25282f] hover:border-[#343942] p-5 flex items-center gap-4 text-left transition-colors cursor-pointer"
+        >
+          <div className="relative w-28 h-16 rounded-lg border border-[#2c303a] overflow-hidden bg-[#111215] shrink-0">
+            <BotImage
+              src={editForm.bannerUrl}
+              alt="Bot banner"
+              className="w-full h-full object-cover"
+              skeletonClassName="w-full h-full"
+            />
+            <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+              <Camera className="w-4 h-4 text-white" />
+            </span>
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#eceef2]">Banner image</p>
+            <p className="text-xs text-[#7c838e] mt-0.5">600x240 px recommended</p>
+          </div>
         </button>
       </div>
 
-      {/* Sidebar Navigation */}
-      <div className={`
-        fixed md:static inset-y-0 left-0 z-[60] w-64 bg-[#070312] border-r border-purple-900/30 transform transition-transform duration-300 ease-in-out flex flex-col shadow-[0_0_40px_rgba(88,28,135,0.2)] md:shadow-none
-        ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
-      `}>
-        <div className="p-6 flex items-center justify-between border-b border-purple-900/30">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-purple-100 rounded-2xl flex items-center justify-center shadow-[0_0_25px_rgba(168,85,247,0.15)] overflow-hidden shrink-0">
-              {profileData.avatarUrl ? (
-                <img src={profileData.avatarUrl} className="w-full h-full object-cover" alt="Logo" />
-              ) : (
-                <div className="w-full h-full skeleton-loader" />
-              )}
+      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-[#c5cad3]">Display name</label>
+            <input
+              type="text"
+              value={editForm.username}
+              onChange={(e) => setEditForm({ ...editForm, username: e.target.value })}
+              className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-sm text-[#eceef2] focus:outline-none focus:border-[#5865f2] transition-colors"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-[#c5cad3]">Handle or role label</label>
+            <input
+              type="text"
+              value={editForm.tag}
+              onChange={(e) => setEditForm({ ...editForm, tag: e.target.value })}
+              className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-sm font-mono text-[#eceef2] focus:outline-none focus:border-[#5865f2] transition-colors"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-[#c5cad3]">About description</label>
+          <textarea
+            rows={4}
+            value={editForm.description}
+            onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+            className="w-full bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 py-2.5 text-sm text-[#eceef2] focus:outline-none focus:border-[#5865f2] transition-colors resize-none leading-relaxed"
+          />
+        </div>
+      </section>
+    </div>
+  );
+
+  const renderMonitor = () => {
+    const rssMb = monitorData ? monitorData.memory.rss / 1024 / 1024 : 0;
+    const heapTotalMb = monitorData ? monitorData.memory.heapTotal / 1024 / 1024 : 0;
+    const heapUsedMb = monitorData ? monitorData.memory.heapUsed / 1024 / 1024 : 0;
+    const rssPct = Math.min(100, (rssMb / 512) * 100);
+
+    return (
+      <div className="space-y-6 pb-20">
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div className="space-y-1">
+            <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Monitor</h2>
+            <p className="text-sm text-[#949ba4]">
+              Runtime memory and Discord gateway metrics. Refreshes every 5 seconds.
+            </p>
+          </div>
+        </header>
+
+        <section className="rounded-2xl bg-[#16181c] border border-[#25282f] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#25282f]">
+          <div className="p-5 space-y-1 border-r border-[#25282f] lg:border-r-0">
+            <p className="text-xs text-[#7c838e]">Uptime</p>
+            <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
+              {monitorData ? formatUptime(monitorData.uptime) : '—'}
+            </p>
+          </div>
+          <div className="p-5 space-y-1">
+            <p className="text-xs text-[#7c838e]">Gateway ping</p>
+            <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
+              {monitorData?.bot ? `${monitorData.bot.ping} ms` : '—'}
+            </p>
+          </div>
+          <div className="p-5 space-y-1 border-r border-[#25282f] lg:border-r-0">
+            <p className="text-xs text-[#7c838e]">Servers</p>
+            <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
+              {monitorData?.bot ? monitorData.bot.guilds.toLocaleString() : '—'}
+            </p>
+          </div>
+          <div className="p-5 space-y-1">
+            <p className="text-xs text-[#7c838e]">Cached users</p>
+            <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
+              {monitorData?.bot ? monitorData.bot.users.toLocaleString() : '—'}
+            </p>
+          </div>
+        </section>
+
+        <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-5">
+          <div className="flex items-baseline justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-semibold text-[#eceef2]">Memory allocation</h3>
+              <p className="text-xs text-[#7c838e] mt-0.5">
+                Against a 512 MB soft baseline
+              </p>
+            </div>
+            <span className="text-sm font-mono text-[#eceef2] tabular-nums">
+              {monitorData ? `${rssMb.toFixed(1)} MB` : '—'}
+            </span>
+          </div>
+
+          <div className="h-2.5 w-full rounded-full bg-[#111215] border border-[#25282f] overflow-hidden">
+            <div
+              className="h-full bg-[#5865f2] transition-all duration-500 ease-out"
+              style={{ width: `${rssPct}%` }}
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-4 pt-2 border-t border-[#25282f]">
+            <div>
+              <p className="text-xs text-[#7c838e]">RSS</p>
+              <p className="text-base font-medium text-[#eceef2] font-mono tabular-nums mt-0.5">
+                {monitorData ? `${rssMb.toFixed(1)} MB` : '—'}
+              </p>
             </div>
             <div>
-              <h1 className="font-bold text-purple-50 tracking-wide text-lg leading-tight">KOP Bot</h1>
-              <p className="text-xs text-purple-50 font-medium opacity-70">Control Center</p>
+              <p className="text-xs text-[#7c838e]">Heap total</p>
+              <p className="text-base font-medium text-[#eceef2] font-mono tabular-nums mt-0.5">
+                {monitorData ? `${heapTotalMb.toFixed(1)} MB` : '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-[#7c838e]">Heap used</p>
+              <p className="text-base font-medium text-[#eceef2] font-mono tabular-nums mt-0.5">
+                {monitorData ? `${heapUsedMb.toFixed(1)} MB` : '—'}
+              </p>
             </div>
           </div>
-          <button 
-            onClick={() => setMobileMenuOpen(false)} 
-            className="md:hidden p-2 text-purple-50 bg-[#160a33] hover:bg-[#200e4a] rounded-2xl border border-purple-800/50 cursor-pointer transition-colors shrink-0"
+        </section>
+      </div>
+    );
+  };
+
+  const renderActions = () => (
+    <div className="space-y-6 pb-20">
+      <header className="space-y-1">
+        <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Modules</h2>
+        <p className="text-sm text-[#949ba4]">
+          Configure every automated message, embed color, media asset, and event log.
+        </p>
+      </header>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {MODULE_LIST.map((mod) => {
+          const Icon = mod.icon;
+          const cfg = modulesConfig?.[mod.key];
+          const color =
+            cfg?.color && /^#[0-9a-fA-F]{6}$/.test(cfg.color) ? cfg.color : '#5865F2';
+          const isSending = triggeringKey === mod.key;
+
+          return (
+            <div
+              key={mod.key}
+              className="rounded-2xl bg-[#16181c] border border-[#25282f] p-5 flex flex-col justify-between gap-5"
+            >
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-lg bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
+                      <Icon className="w-4 h-4 text-[#c5cad3]" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-[#eceef2] truncate">
+                        {mod.title}
+                      </h3>
+                      <div className="flex items-center gap-1.5 text-xs text-[#7c838e] mt-0.5 font-mono truncate">
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/15"
+                          style={{ backgroundColor: color }}
+                          aria-hidden="true"
+                        />
+                        <span>{color.toUpperCase()}</span>
+                        {cfg?.channelId && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">#{cfg.channelId.slice(-6)}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openModuleEdit(mod.key)}
+                    disabled={!modulesConfig}
+                    className="h-8 px-2.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#d5d9e0] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <Pen className="w-3.5 h-3.5" />
+                    Configure
+                  </button>
+                </div>
+
+                <p className="text-xs text-[#949ba4] leading-relaxed">{mod.description}</p>
+              </div>
+
+              <div className="pt-3 border-t border-[#25282f] flex items-center justify-between gap-3">
+                {mod.triggerEndpoint ? (
+                  <button
+                    type="button"
+                    onClick={() => triggerModule(mod)}
+                    disabled={!botOnline || isSending}
+                    className="h-9 px-3.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#eceef2] text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {isSending ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    {isSending ? 'Sending...' : mod.triggerLabel}
+                  </button>
+                ) : (
+                  <span className="text-xs text-[#7c838e]">{mod.autoLabel}</span>
+                )}
+
+                {mod.triggerEndpoint && !botOnline && (
+                  <span className="text-xs text-[#6d737c]">Bot offline</span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderSetup = () => (
+    <div className="space-y-6 pb-20 max-w-4xl">
+      <header className="space-y-1">
+        <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Configuration</h2>
+        <p className="text-sm text-[#949ba4]">
+          Environment variables, Discord gateway intents, and uptime endpoint.
+        </p>
+      </header>
+
+      {/* Environment Variables Status (no secret values ever exposed) */}
+      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#25282f]">
+          <h3 className="text-sm font-semibold text-[#eceef2]">Environment variables</h3>
+          <p className="text-xs text-[#7c838e] mt-0.5">
+            Values stay strictly on the server and are never committed to GitHub.
+            Reference <code className="font-mono text-[#c5cad3]">.env.example</code> when syncing
+            your repository or configuring secrets.
+          </p>
+        </div>
+
+        <div className="divide-y divide-[#25282f]">
+          {ENV_ROWS.map((row) => {
+            const set = data?.envStatus?.[row.key] ?? false;
+            return (
+              <div
+                key={row.key}
+                className="px-6 py-3.5 flex items-center justify-between gap-4"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-mono text-[#eceef2] truncate">{row.key}</p>
+                  <p className="text-xs text-[#7c838e] mt-0.5">{row.label}</p>
+                </div>
+                <span
+                  className={`text-xs font-medium shrink-0 whitespace-nowrap ${
+                    set
+                      ? 'text-[#23a55a]'
+                      : row.required
+                        ? 'text-[#f0b232]'
+                        : 'text-[#6d737c]'
+                  }`}
+                >
+                  {set ? 'Configured' : row.required ? 'Missing' : 'Default'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Privileged Intents */}
+      {!botOnline && (
+        <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-4">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-[#f0b232] shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-semibold text-[#eceef2]">
+                Enable Privileged Gateway Intents
+              </h3>
+              <p className="text-xs text-[#949ba4] mt-0.5">
+                If your token is set but the bot stays offline, confirm these toggles in the Discord
+                Developer Portal.
+              </p>
+            </div>
+          </div>
+
+          <ol className="list-decimal list-inside space-y-2 text-sm text-[#c5cad3] pl-1">
+            <li>
+              Open the{' '}
+              <a
+                href="https://discord.com/developers/applications"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#8e9aff] hover:underline font-medium"
+              >
+                Discord Developer Portal
+              </a>
+              .
+            </li>
+            <li>Select your application and open the Bot tab.</li>
+            <li>
+              Enable Server Members Intent, Presence Intent, and Message Content Intent.
+            </li>
+            <li>
+              Add your bot token to <code className="font-mono text-xs text-[#eceef2]">DISCORD_BOT_TOKEN</code> in
+              Secrets or your host environment.
+            </li>
+          </ol>
+        </section>
+      )}
+
+      {/* Keep-alive Endpoint */}
+      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-[#eceef2]">Keep-alive endpoint</h3>
+          <p className="text-xs text-[#949ba4] mt-0.5">
+            Ping this URL every 5 minutes from your uptime monitor to prevent idle shutdowns.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            readOnly
+            value={keepaliveUrl}
+            className="flex-1 min-w-0 h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-xs font-mono text-[#c5cad3] focus:outline-none truncate"
+          />
+          <button
+            type="button"
+            onClick={copyKeepalive}
+            aria-label="Copy keep-alive URL"
+            className="h-10 w-10 shrink-0 rounded-lg bg-[#23262d] hover:bg-[#2d313a] border border-[#2c303a] text-[#eceef2] flex items-center justify-center transition-colors cursor-pointer"
           >
-            <X className="w-5 h-5 text-purple-50" />
+            {copiedKeepalive ? (
+              <Check className="w-4 h-4 text-[#23a55a]" />
+            ) : (
+              <Copy className="w-4 h-4" />
+            )}
           </button>
         </div>
-        
-        <div className="flex-1 py-6 px-4 space-y-2 overflow-y-auto">
-          <p className="px-4 text-xs font-bold text-purple-50 uppercase tracking-wider mb-4 opacity-70">Menu</p>
-          {navItems.map((item) => {
+      </section>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#0e0f11] text-[#eceef2] font-sans flex">
+      {/* Sidebar */}
+      <aside
+        className={`fixed md:static inset-y-0 left-0 z-[60] w-60 bg-[#111215] border-r border-[#22252b] flex flex-col transform transition-transform duration-200 ease-out ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
+        <div className="h-14 px-5 border-b border-[#22252b] flex items-center justify-between shrink-0">
+          <span className="text-sm font-semibold tracking-tight text-[#eceef2] whitespace-nowrap">
+            KOP Bot
+          </span>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation menu"
+            className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center text-[#949ba4] hover:text-[#eceef2] hover:bg-[#1f2228] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => handleTabClick(item.id)}
-                className={`
-                  w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl font-bold transition-all duration-200 cursor-pointer text-sm md:text-base
-                  ${isActive 
-                    ? 'bg-purple-100 text-purple-950 shadow-[0_4px_20px_rgba(255,255,255,0.15)]' 
-                    : 'text-purple-50 hover:bg-[#0e071f]'}
-                `}
+                className={`w-full h-10 px-3 rounded-lg flex items-center gap-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#1f2228] text-[#eceef2]'
+                    : 'text-[#949ba4] hover:text-[#eceef2] hover:bg-[#181a1f]'
+                }`}
               >
-                <Icon className={`w-5 h-5 ${isActive ? 'text-purple-950' : 'text-purple-50'} ${isActive ? 'opacity-100' : 'opacity-70'}`} />
+                <Icon className="w-4 h-4 shrink-0" />
                 {item.label}
               </button>
             );
           })}
-        </div>
+        </nav>
 
-        <div className="p-4 border-t border-purple-900/30">
-          <div className="bg-[#0e071f] rounded-2xl p-4 border border-purple-900/30 flex items-center gap-3">
-            <div className={`w-2 h-2 rounded-full shrink-0 ${data?.bot ? 'bg-purple-100 animate-pulse' : 'bg-purple-100 opacity-50'}`} />
-            <span className="text-sm font-bold text-purple-50">System {data?.bot ? 'Online' : 'Offline'}</span>
+        <div className="p-4 border-t border-[#22252b] shrink-0">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-[#7c838e]">Status</span>
+            <span className={`font-medium ${statusTone}`}>
+              {botOnline ? 'Online' : 'Offline'}
+            </span>
           </div>
         </div>
-      </div>
+      </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto bg-[#030108] relative">
-        <div className="hidden md:flex h-20 items-center justify-end px-10 border-b border-purple-900/30 bg-[#030108]/80 backdrop-blur-md sticky top-0 z-[30]">
-          <div className="flex items-center gap-4">
-            <button 
-              onClick={() => { fetchGuilds(); setShowInviteModal(true); }}
-              className="flex items-center gap-2 px-4 py-2 bg-fuchsia-500/10 hover:bg-gradient-to-r from-purple-600 to-fuchsia-600/20 text-fuchsia-400 border border-fuchsia-500/20 rounded-2xl transition-all font-medium"
+      {/* Mobile backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 z-[55] md:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar (compact 56px, well under 15% mobile height) */}
+        <header className="h-14 sticky top-0 z-[40] bg-[#0e0f11]/95 backdrop-blur-sm border-b border-[#22252b] px-4 md:px-8 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="md:hidden w-9 h-9 rounded-lg flex items-center justify-center text-[#949ba4] hover:text-[#eceef2] hover:bg-[#1c1f25] cursor-pointer shrink-0"
             >
-              <Plus className="w-4 h-4" />
-              <span>Invite Bot</span>
+              <Menu className="w-5 h-5" />
             </button>
-            <a href="https://discord.com" target="_blank" rel="noreferrer" className="text-sm font-bold text-purple-50 hover:opacity-80 transition-opacity flex items-center gap-2">
-              Open Discord <ExternalLink className="w-4 h-4 text-purple-50" />
+            <h1 className="text-sm font-semibold text-[#eceef2] whitespace-nowrap truncate">
+              {currentTabLabel}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-4 shrink-0">
+            <a
+              href="https://discord.com/app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-medium text-[#949ba4] hover:text-[#eceef2] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              Open Discord
+              <ExternalLink className="w-3.5 h-3.5" />
             </a>
-            <div className="w-px h-6 bg-[#200e4a]" />
-            <div className="flex items-center gap-3">
-              <div className="text-right">
-                <p className="text-sm font-bold text-purple-50 leading-tight">{profileData.username || 'Guest'}</p>
-                <p className="text-xs text-purple-50 opacity-70 font-medium">Administrator</p>
-              </div>
-              <div className="w-10 h-10 rounded-full border border-purple-800/50 bg-[#200e4a] overflow-hidden flex items-center justify-center shrink-0">
-                {profileData.avatarUrl ? (
-                  <img src={profileData.avatarUrl} className="w-full h-full object-cover" alt="Avatar" />
-                ) : (
-                  <div className="w-full h-full skeleton-loader" />
-                )}
-              </div>
+
+            <div className="w-8 h-8 rounded-full border border-[#2c303a] overflow-hidden bg-[#1c1f25] shrink-0">
+              <BotImage
+                src={displayAvatar}
+                alt={displayName}
+                className="w-full h-full object-cover"
+                skeletonClassName="w-full h-full"
+              />
             </div>
           </div>
-        </div>
+        </header>
 
-        <div className="p-4 md:p-10 max-w-7xl mx-auto">
-          {renderContent()}
-        </div>
+        <main className="flex-1 px-4 py-6 md:px-8 md:py-8 max-w-6xl w-full mx-auto">
+          {activeTab === 'dashboard' && renderDashboard()}
+          {activeTab === 'general' && renderGeneral()}
+          {activeTab === 'monitor' && renderMonitor()}
+          {activeTab === 'actions' && renderActions()}
+          {activeTab === 'setup' && renderSetup()}
+        </main>
       </div>
 
-      {/* Fixed Bottom Save Drawer */}
-      <div className={`fixed bottom-0 left-0 md:pl-64 right-0 z-[60] transform transition-transform duration-500 ease-in-out ${hasUnsavedChanges && !activeModal ? 'translate-y-0' : 'translate-y-full'}`}>
-        <div className="bg-[#070312]/95 backdrop-blur-xl border-t border-purple-900/40 p-4 md:p-6 flex flex-col md:flex-row items-center justify-between gap-4 shadow-[0_-10px_40px_rgba(15,7,36,0.8)]">
-          <div className="flex items-center gap-3 w-full md:w-auto justify-center md:justify-start">
-            <div className="w-10 h-10 rounded-full bg-emerald-500/10 flex items-center justify-center shrink-0 border border-emerald-500/20">
-              <Save className="w-5 h-5 text-emerald-400" />
-            </div>
-            <div className="text-center md:text-left">
-              <p className="text-purple-50 font-bold text-sm md:text-base">Unsaved Changes</p>
-              <p className="text-purple-300/70 text-xs md:text-sm">Please save your profile updates.</p>
-            </div>
-          </div>
-          <div className="flex gap-3 w-full md:w-auto">
-            <button onClick={() => setEditForm(profileData)} className="flex-1 md:flex-none px-6 py-2.5 text-purple-50 bg-[#200e4a] hover:bg-[#2b1366] rounded-2xl font-bold transition-colors text-sm">
-              Reset
-            </button>
-            <button onClick={saveChanges} disabled={isSaving} className="flex-1 md:flex-none bg-purple-100 hover:bg-purple-50 text-purple-950 px-8 py-2.5 rounded-2xl font-bold transition-all shadow-[0_0_30px_rgba(168,85,247,0.2)] disabled:opacity-50 flex items-center justify-center gap-2 text-sm">
-              {isSaving ? <Activity className="w-4 h-4 text-purple-950 animate-spin" /> : <Save className="w-4 h-4 text-purple-950" />} 
-              {isSaving ? 'Saving...' : 'Save Changes'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Unsaved Changes Navigation Modal */}
-      {showUnsavedDialog && (
-        <div className="fixed inset-0 bg-[#030108]/90 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
-          <div className="bg-[#160a33] border border-purple-900/40 rounded-3xl p-6 md:p-8 max-w-sm w-full animate-in zoom-in-95 duration-200 shadow-[0_0_40px_rgba(88,28,135,0.2)]">
-            <div className="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center mb-4 border border-red-500/20">
-               <AlertTriangle className="w-6 h-6 text-red-500" />
-            </div>
-            <h3 className="text-xl font-bold text-purple-50 mb-2">Discard changes?</h3>
-            <p className="text-purple-300/70 mb-8 text-sm md:text-base leading-relaxed">You have unsaved changes. Are you sure you want to discard them and leave this page?</p>
-            <div className="flex gap-3 justify-end w-full">
-              <button onClick={() => setShowUnsavedDialog(false)} className="flex-1 px-4 py-2.5 text-purple-50 bg-[#200e4a] hover:bg-[#2b1366] rounded-2xl font-bold transition-colors text-sm md:text-base">
-                Cancel
+      {/* Unsaved Profile Save Bar */}
+      {hasUnsavedChanges && !activeModal && (
+        <div className="fixed bottom-4 left-4 right-4 md:left-[264px] md:right-8 z-[65] max-w-4xl mx-auto">
+          <div className="rounded-xl bg-[#1a1d23] border border-[#343942] px-4 py-3 shadow-2xl flex items-center justify-between gap-4 flex-wrap">
+            <p className="text-sm text-[#eceef2] font-medium">You have unsaved profile changes.</p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setEditForm(profileData)}
+                className="h-9 px-3.5 rounded-lg text-xs font-medium text-[#c5cad3] bg-[#25282f] hover:bg-[#31353f] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
               </button>
-              <button 
+              <button
+                type="button"
+                onClick={saveProfile}
+                disabled={isSavingProfile}
+                className="h-9 px-4 rounded-lg text-xs font-medium text-white bg-[#5865f2] hover:bg-[#4752c4] inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingProfile ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                {isSavingProfile ? 'Saving...' : 'Save changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Changes Confirmation Dialog */}
+      {showUnsavedDialog && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="absolute inset-0 bg-black/70 backdrop-blur-[2px]"
+            onClick={() => setShowUnsavedDialog(false)}
+          />
+          <div className="relative w-full max-w-sm bg-[#16181c] border border-[#25282f] rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 text-[#f0b232]">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-base font-semibold text-[#eceef2]">Discard unsaved changes?</h3>
+            </div>
+            <p className="text-sm text-[#949ba4] leading-relaxed">
+              Leaving this tab will reset any profile changes you have not saved yet.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowUnsavedDialog(false)}
+                className="h-9 px-4 rounded-lg text-sm font-medium text-[#d5d9e0] bg-[#23262d] hover:bg-[#2d313a] transition-colors cursor-pointer"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setEditForm(profileData);
                   setShowUnsavedDialog(false);
@@ -1010,8 +1263,8 @@ export default function App() {
                     setPendingTab(null);
                     setMobileMenuOpen(false);
                   }
-                }} 
-                className="flex-1 px-4 py-2.5 bg-red-500 hover:bg-red-600 text-purple-50 font-bold rounded-2xl transition-colors text-sm md:text-base"
+                }}
+                className="h-9 px-4 rounded-lg text-sm font-medium text-white bg-[#da373c] hover:bg-[#b82c30] transition-colors cursor-pointer"
               >
                 Discard
               </button>
@@ -1020,234 +1273,69 @@ export default function App() {
         </div>
       )}
 
-      {/* Media Edit Modal (Avatar/Banner) */}
-      <div className={`fixed inset-0 z-[70] flex items-end justify-center pointer-events-none ${activeModal ? 'opacity-100' : 'opacity-0'} transition-opacity duration-500`}>
-        <div className={`absolute inset-0 bg-[#030108]/90 backdrop-blur-sm transition-opacity duration-500 ${activeModal ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`} onClick={() => setActiveModal(null)} />
-        
-        <div className={`w-full max-w-4xl bg-[#070312] border border-purple-900/40 rounded-t-3xl shadow-[0_0_40px_rgba(88,28,135,0.2)] transform transition-transform duration-500 flex flex-col h-[85vh] md:h-[75vh] ${activeModal ? 'translate-y-0 pointer-events-auto' : 'translate-y-full pointer-events-none'}`}>
-          <div className="flex items-center justify-between p-6 border-b border-purple-900/30 shrink-0">
-            <h2 className="text-xl md:text-2xl font-bold text-purple-50 flex items-center gap-2">
-              {activeModal === 'avatar' ? <Bot className="w-6 h-6 text-purple-50" /> : <ImageIcon className="w-6 h-6 text-purple-50" />}
-              {activeModal === 'avatar' ? 'Edit Bot Avatar' : 'Edit Bot Banner'}
-            </h2>
-            <button onClick={() => setActiveModal(null)} className="p-2 text-purple-50 bg-[#160a33] rounded-full border border-purple-900/40 cursor-pointer hover:bg-[#200e4a] transition-colors">
-              <X className="w-5 h-5 text-purple-50" />
-            </button>
-          </div>
+      {/* Media Editor Modal */}
+      <MediaModal
+        type={activeModal}
+        value={tempMediaUrl}
+        onChange={setTempMediaUrl}
+        onClose={() => setActiveModal(null)}
+        onConfirm={() => {
+          if (activeModal) {
+            setEditForm((prev) => ({
+              ...prev,
+              [activeModal === 'avatar' ? 'avatarUrl' : 'bannerUrl']: tempMediaUrl,
+            }));
+          }
+          setActiveModal(null);
+        }}
+      />
 
-          <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 md:space-y-8">
-             <div className="flex items-start md:items-center gap-3 bg-[#160a33] border border-purple-900/40 p-4 rounded-2xl">
-               <Info className="w-5 h-5 text-purple-50 shrink-0 mt-0.5 md:mt-0" />
-               <p className="text-purple-50 text-sm font-medium leading-relaxed">
-                 {activeModal === 'avatar' 
-                   ? 'Recommended: 512x512 pixels or higher. Aspect ratio 1:1.' 
-                   : 'Recommended: 600x240 pixels. Aspect ratio 5:2.'}
-               </p>
-             </div>
+      {/* Module Editor Modal */}
+      <ModuleEditorModal
+        moduleKey={activeModuleEdit}
+        moduleTitle={activeModuleTitle}
+        botName={displayName}
+        botAvatarUrl={displayAvatar}
+        botBannerUrl={displayBanner}
+        form={editModuleForm}
+        saving={isSavingModule}
+        onChange={setEditModuleForm}
+        onClose={() => {
+          setActiveModuleEdit(null);
+          setEditModuleForm(null);
+        }}
+        onSave={saveModuleChanges}
+      />
 
-             <div className="flex flex-col sm:flex-row gap-3">
-                <input 
-                  type="text" 
-                  placeholder="Paste Image URL..." 
-                  value={tempMediaUrl}
-                  onChange={(e) => setTempMediaUrl(e.target.value)}
-                  className="flex-1 bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3.5 text-purple-50 focus:outline-none focus:border-zinc-500 text-sm md:text-base"
-                />
-                <label className="cursor-pointer bg-[#200e4a] hover:bg-[#2b1366] text-purple-50 px-6 py-3.5 rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg transition-colors border border-purple-800/50 shrink-0 text-sm md:text-base">
-                  <Upload className="w-4 h-4 text-purple-50" /> Upload File
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      const reader = new FileReader();
-                      reader.onloadend = () => setTempMediaUrl(reader.result as string);
-                      reader.readAsDataURL(file);
-                    }
-                  }} />
-                </label>
-             </div>
+      {/* Invite Bot & Server Manager Modal */}
+      <InviteModal
+        open={showInviteModal}
+        onClose={() => setShowInviteModal(false)}
+        botOnline={botOnline}
+        clientId={data?.clientId || data?.bot?.id || ''}
+        guilds={guilds}
+        guildsLoading={guildsLoading}
+        onRefreshGuilds={fetchGuilds}
+        onLeaveGuild={handleLeaveGuild}
+        onCopySuccess={(msg) => showToast('success', msg)}
+      />
 
-             <div className="bg-[#0e071f] border border-purple-900/30 rounded-3xl p-4 md:p-8 flex flex-col items-center justify-center relative min-h-[250px] md:min-h-[300px]">
-                <span className="absolute top-4 left-4 md:left-6 text-[10px] md:text-xs font-bold text-purple-50 uppercase tracking-wider">Live Preview</span>
-                {activeModal === 'avatar' ? (
-                   <div className="w-32 h-32 md:w-48 md:h-48 mt-4 rounded-full border-4 border-purple-900/40 overflow-hidden bg-[#160a33] flex items-center justify-center shadow-[0_0_40px_rgba(88,28,135,0.2)] shrink-0">
-                      {tempMediaUrl ? <img src={tempMediaUrl} className="w-full h-full object-cover" /> : <Bot className="w-12 h-12 md:w-16 md:h-16 text-purple-50" />}
-                   </div>
-                ) : (
-                   <div className="w-full max-w-sm md:max-w-lg mt-4 h-32 md:h-48 rounded-2xl border-4 border-purple-900/40 overflow-hidden bg-[#160a33] flex items-center justify-center shadow-[0_0_40px_rgba(88,28,135,0.2)] shrink-0">
-                      {tempMediaUrl ? <img src={tempMediaUrl} className="w-full h-full object-cover" /> : <ImageIcon className="w-12 h-12 md:w-16 md:h-16 text-purple-50" />}
-                   </div>
-                )}
-             </div>
-          </div>
-
-          <div className="p-4 md:p-5 border-t border-purple-900/30 shrink-0 bg-[#070312] rounded-b-3xl flex justify-end gap-3 z-10">
-            <button onClick={() => setActiveModal(null)} className="px-5 md:px-6 py-2.5 rounded-2xl text-purple-50 bg-[#160a33] hover:bg-[#200e4a] font-bold transition-colors text-sm md:text-base border border-purple-900/40">
-              Cancel
-            </button>
-            <button onClick={confirmModal} className="px-6 md:px-8 py-2.5 bg-purple-100 hover:bg-purple-50 text-purple-950 rounded-2xl font-bold transition-all flex items-center gap-2 shadow-[0_0_25px_rgba(168,85,247,0.15)] text-sm md:text-base">
-              <CheckCircle2 className="w-5 h-5 text-purple-950" /> Done
-            </button>
-          </div>
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-4 right-4 z-[120] rounded-xl bg-[#1a1d23] border border-[#343942] px-4 py-3 shadow-xl flex items-center gap-2.5 text-sm text-[#eceef2] max-w-sm"
+        >
+          {toast.kind === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-[#23a55a] shrink-0" />
+          ) : toast.kind === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-[#f2787b] shrink-0" />
+          ) : (
+            <Check className="w-4 h-4 text-[#8e9aff] shrink-0" />
+          )}
+          <span className="truncate">{toast.text}</span>
         </div>
-      </div>
-
-      {/* Module Edit Modal */}
-      <div className={`fixed inset-0 z-[75] flex items-end justify-center pointer-events-none ${activeModuleEdit ? 'opacity-100' : 'opacity-0'} transition-opacity duration-500`}>
-        <div className={`absolute inset-0 bg-[#030108]/90 backdrop-blur-sm transition-opacity duration-500 ${activeModuleEdit ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`} onClick={() => setActiveModuleEdit(null)} />
-        
-        <div className={`w-full max-w-2xl bg-[#070312] border border-purple-900/40 rounded-t-3xl shadow-[0_0_40px_rgba(88,28,135,0.2)] transform transition-transform duration-500 flex flex-col h-[85vh] md:h-[75vh] ${activeModuleEdit ? 'translate-y-0 pointer-events-auto' : 'translate-y-full pointer-events-none'}`}>
-          <div className="flex items-center justify-between p-6 border-b border-purple-900/30 shrink-0">
-            <h2 className="text-xl md:text-2xl font-bold text-purple-50 flex items-center gap-2">
-              <Pen className="w-6 h-6 text-purple-50" />
-              Edit Module Configuration
-            </h2>
-            <button onClick={() => setActiveModuleEdit(null)} className="p-2 text-purple-50 bg-[#160a33] rounded-full border border-purple-900/40 cursor-pointer hover:bg-[#200e4a] transition-colors">
-              <X className="w-5 h-5 text-purple-50" />
-            </button>
-          </div>
-          
-          <div className="flex-1 overflow-y-auto p-6 space-y-6">
-             {editModuleForm && (
-               <>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Target Channel ID</label>
-                   <input type="text" value={editModuleForm.channelId || ''} onChange={e => setEditModuleForm({...editModuleForm, channelId: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" />
-                 </div>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Embed Title / Main Text</label>
-                   <input type="text" value={editModuleForm.title || ''} onChange={e => setEditModuleForm({...editModuleForm, title: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" />
-                 </div>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Embed Description</label>
-                   <textarea rows={4} value={editModuleForm.description || ''} onChange={e => setEditModuleForm({...editModuleForm, description: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors resize-none" />
-                 </div>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Embed Color (Hex)</label>
-                   <div className="flex items-center gap-3">
-                     <input type="color" value={editModuleForm.color || '#000000'} onChange={e => setEditModuleForm({...editModuleForm, color: e.target.value})} className="w-12 h-12 rounded-2xl bg-transparent border-0 cursor-pointer p-0 color-swatch" />
-                     <input type="text" value={editModuleForm.color || ''} onChange={e => setEditModuleForm({...editModuleForm, color: e.target.value})} className="flex-1 bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" />
-                   </div>
-                 </div>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Message Content (Outside Embed)</label>
-                   <textarea rows={2} value={editModuleForm.content || ''} onChange={e => setEditModuleForm({...editModuleForm, content: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors resize-none" placeholder="Optional text above the embed" />
-                 </div>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Embed Image URL</label>
-                   <input type="text" value={editModuleForm.imageUrl || ''} onChange={e => setEditModuleForm({...editModuleForm, imageUrl: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" placeholder="e.g., https://example.com/image.png (or 'banner' for bot banner)" />
-                 </div>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Embed Thumbnail URL</label>
-                   <input type="text" value={editModuleForm.thumbnailUrl || ''} onChange={e => setEditModuleForm({...editModuleForm, thumbnailUrl: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" placeholder="e.g., https://example.com/thumb.png" />
-                 </div>
-                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                   <div className="space-y-2">
-                     <label className="text-sm font-medium text-purple-50">Footer Text</label>
-                     <input type="text" value={editModuleForm.footerText || ''} onChange={e => setEditModuleForm({...editModuleForm, footerText: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" />
-                   </div>
-                   <div className="space-y-2">
-                     <label className="text-sm font-medium text-purple-50">Footer Icon URL</label>
-                     <input type="text" value={editModuleForm.footerIcon || ''} onChange={e => setEditModuleForm({...editModuleForm, footerIcon: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" />
-                   </div>
-                 </div>
-                 <div className="space-y-2">
-                   <label className="text-sm font-medium text-purple-50">Button Label</label>
-                   <input type="text" value={editModuleForm.buttonLabel || ''} onChange={e => setEditModuleForm({...editModuleForm, buttonLabel: e.target.value})} className="w-full bg-[#0e071f] border border-purple-900/40 rounded-2xl px-4 py-3 text-purple-50 focus:border-zinc-500 focus:outline-none transition-colors" />
-                 </div>
-               </>
-             )}
-          </div>
-          
-          <div className="p-6 border-t border-purple-900/30 flex gap-3 bg-[#070312] shrink-0">
-            <button onClick={() => setActiveModuleEdit(null)} className="flex-1 px-4 py-3 text-purple-50 bg-[#200e4a] hover:bg-[#2b1366] rounded-2xl font-bold transition-colors">
-              Cancel
-            </button>
-            <button onClick={saveModuleChanges} disabled={isSavingModule} className="flex-1 px-4 py-3 text-purple-950 bg-purple-100 hover:bg-purple-50 rounded-2xl font-bold transition-colors flex items-center justify-center gap-2">
-              {isSavingModule ? <Activity className="w-5 h-5 text-purple-950 animate-spin" /> : <Save className="w-5 h-5 text-purple-950" />} 
-              {isSavingModule ? 'Saving...' : 'Save Config'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {mobileMenuOpen && (
-        <div 
-          className="fixed inset-0 bg-[#030108]/90 backdrop-blur-sm z-[55] md:hidden cursor-pointer"
-          onClick={() => setMobileMenuOpen(false)}
-        />
       )}
-
-                              {/* Invite Bot Modal */}
-      <div className={`fixed inset-0 z-[100] flex items-center justify-center pointer-events-none ${showInviteModal ? 'opacity-100' : 'opacity-0'} transition-opacity duration-500 p-4`}>
-        <div className={`absolute inset-0 bg-[#030108]/90 backdrop-blur-sm transition-opacity duration-500 ${showInviteModal ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`} onClick={() => setShowInviteModal(false)} />
-        
-        <div className={`relative w-full max-w-md bg-[#0e071f] border border-purple-900/40 rounded-3xl shadow-[0_0_40px_rgba(88,28,135,0.2)] transform transition-transform duration-500 flex flex-col max-h-[90vh] ${showInviteModal ? 'scale-100 pointer-events-auto' : 'scale-95 pointer-events-none'}`}>
-          <div className="flex items-center justify-between p-5 border-b border-purple-900/30 shrink-0">
-            <h2 className="text-xl font-bold text-purple-50 flex items-center gap-2">
-              <QrCode className="w-5 h-5 text-fuchsia-400" />
-              Invite Bot
-            </h2>
-            <button onClick={() => setShowInviteModal(false)} className="p-2 text-purple-50 bg-[#160a33] rounded-xl border border-purple-900/40 cursor-pointer hover:bg-[#200e4a] transition-colors">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          
-          <div className="p-5 overflow-y-auto custom-scrollbar flex-1 space-y-6">
-            <div className="flex flex-col items-center justify-center space-y-4">
-               <div className="bg-purple-100 p-3 rounded-2xl border border-purple-900/40 shadow-md">
-                  <img src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent("https://discord.com/api/oauth2/authorize?client_id=" + (data?.bot?.id || "123456789") + "&permissions=8&scope=bot%20applications.commands")}`} alt="QR Code" className="w-32 h-32 object-contain" />
-               </div>
-               <p className="text-purple-300/70 text-xs uppercase tracking-wider font-bold">Scan to Invite</p>
-            </div>
-
-            <div className="space-y-2">
-               <label className="text-xs font-bold text-purple-300/70 uppercase tracking-wider">Invite Link</label>
-               <div className="flex gap-2">
-                 <input type="text" readOnly value={`https://discord.com/api/oauth2/authorize?client_id=${data?.bot?.id || "123456789"}&permissions=8&scope=bot%20applications.commands`} className="flex-1 bg-[#070312] border border-purple-900/40 rounded-xl px-3 py-2 text-purple-50 focus:outline-none text-sm" />
-                 <button onClick={() => {
-                     navigator.clipboard.writeText(`https://discord.com/api/oauth2/authorize?client_id=${data?.bot?.id || "123456789"}&permissions=8&scope=bot%20applications.commands`);
-                     alert("Copied!");
-                   }} className="bg-[#200e4a] hover:bg-[#2b1366] text-purple-50 p-2 rounded-xl transition-colors border border-purple-800/50">
-                   <Copy className="w-4 h-4" />
-                 </button>
-               </div>
-               <button onClick={() => window.open(`https://discord.com/api/oauth2/authorize?client_id=${data?.bot?.id || "123456789"}&permissions=8&scope=bot%20applications.commands`, "_blank")} className="w-full mt-3 py-2.5 bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-purple-50 font-bold rounded-xl transition-colors flex items-center justify-center gap-2 text-sm">
-                 <LogIn className="w-4 h-4" /> Invite Manually
-               </button>
-            </div>
-
-            <div className="space-y-3 pt-4 border-t border-purple-900/30">
-               <h3 className="text-xs font-bold text-purple-300/70 flex items-center gap-2 uppercase tracking-wider">
-                  <Server className="w-3 h-3" /> Active Servers ({guilds.length})
-               </h3>
-               <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-1">
-                 {guilds.map(g => (
-                   <div key={g.id} className="flex items-center justify-between bg-[#070312] border border-purple-900/40 p-2.5 rounded-xl">
-                      <div className="flex items-center gap-3 truncate">
-                        {g.icon ? (
-                           <img src={g.icon} className="w-8 h-8 rounded-md" />
-                        ) : (
-                           <div className="w-8 h-8 rounded-md bg-[#200e4a] flex items-center justify-center text-xs font-bold text-purple-50">{g.name.charAt(0)}</div>
-                        )}
-                        <span className="text-purple-50 text-sm font-medium truncate">{g.name}</span>
-                      </div>
-                      <button onClick={async () => {
-                         if(confirm("Kick bot from " + g.name + "?")) {
-                           await fetch(`/api/guilds/${g.id}/leave`, { method: "POST" });
-                           fetchGuilds();
-                         }
-                      }} className="text-red-400 hover:bg-red-950 p-2 rounded-md transition-colors">
-                        <LogOut className="w-4 h-4" />
-                      </button>
-                   </div>
-                 ))}
-                 {guilds.length === 0 && <p className="text-purple-400/50 text-xs text-center py-4">Not in any servers</p>}
-               </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import path from "path";
 import fs from "fs";
@@ -5,6 +6,35 @@ import { createServer as createViteServer } from "vite";
 import { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent, Events, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionsBitField, ChannelType } from "discord.js";
 import { setupAuditLogs } from "./audit_logs";
 import { startYouTubeTracker } from "./youtubeTracker";
+
+const DEFAULT_LOG_CHANNEL_ID = process.env.DISCORD_LOG_CHANNEL_ID || "1435153706021683244";
+const DEFAULT_HONEYPOT_CHANNEL_ID = process.env.DISCORD_HONEYPOT_CHANNEL_ID || "1509200738692239400";
+const DEFAULT_VERIFIED_ROLE_ID = process.env.DISCORD_VERIFIED_ROLE_ID || "1471573324302782527";
+const DEFAULT_AUTO_ROLE_ID = process.env.DISCORD_AUTO_ROLE_ID || "1435153704251560016";
+const DEFAULT_VERIFY_CHANNEL_ID = process.env.DISCORD_VERIFY_CHANNEL_ID || "1471572852900892787";
+const DEFAULT_HELP_CHANNEL_ID = process.env.DISCORD_HELP_CHANNEL_ID || "1435153705874755648";
+const DEFAULT_WELCOME_CHANNEL_ID = process.env.DISCORD_WELCOME_CHANNEL_ID || "1435153705157787732";
+const DEFAULT_PRODUCTION_CHANNEL_ID = process.env.DISCORD_PRODUCTION_CHANNEL_ID || "1435153705497264199";
+
+const isSafeUrl = (value: unknown): value is string => {
+  if (typeof value !== "string" || !value.trim()) return true;
+  if (value === "banner" || value === "{{user.avatar}}") return true;
+  if (value.startsWith("data:image/")) return true;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+};
+
+const isValidHexColor = (value: unknown): value is string => {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
+};
+
+const isSnowflake = (value: unknown): value is string => {
+  return typeof value === "string" && /^\d{17,20}$/.test(value);
+};
 
 // Prevent server crashes from unhandled discord.js exceptions
 process.on('uncaughtException', (err) => {
@@ -59,7 +89,7 @@ async function startServer() {
         bannerUrl: client.user?.bannerURL({ size: 1024, extension: 'png' }) || null,
       };
       console.log(`Discord bot logged in as ${client.user?.tag}`);
-      setupAuditLogs(client!, "1435153706021683244");
+      setupAuditLogs(client!, DEFAULT_LOG_CHANNEL_ID);
 
       // Lock Verification Channel
       try {
@@ -101,9 +131,10 @@ async function startServer() {
       if (message.author.bot) return;
 
       // --- Honeypot Feature ---
-      const HONEYPOT_CHANNEL_ID = "1509200738692239400";
-      const VERIFIED_ROLE_ID = "1471573324302782527";
-      const LOG_CHANNEL_ID = "1435153706021683244"; // Same channel for logging
+      const HONEYPOT_CHANNEL_ID = DEFAULT_HONEYPOT_CHANNEL_ID;
+      const VERIFIED_ROLE_ID = DEFAULT_VERIFIED_ROLE_ID;
+      const honeypotConfig = getModulesConfig().honeypot;
+      const LOG_CHANNEL_ID = (honeypotConfig.channelId && honeypotConfig.channelId !== "LOG_CHANNEL_ID") ? honeypotConfig.channelId : DEFAULT_LOG_CHANNEL_ID;
 
       if (message.channel.id === HONEYPOT_CHANNEL_ID) {
         // Delete any message sent to the honeypot channel instantly
@@ -122,19 +153,30 @@ async function startServer() {
             // Log the ban
             const logChannel = await message.guild?.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
             if (logChannel && logChannel.isTextBased()) {
-              await client.user?.fetch();
-            const embed = new EmbedBuilder()
-                .setTitle("🚨 Honeypot Triggered")
-                .setColor(0xFF0000)
-                .setThumbnail(message.author.displayAvatarURL({ size: 256 }))
-                .setDescription(`**${message.author.tag}** was banned for messaging in the honeypot channel without the verified role.`)
+              await client?.user?.fetch();
+              const embed = new EmbedBuilder()
+                .setColor((isValidHexColor(honeypotConfig.color) ? honeypotConfig.color : "#FF0000") as any)
                 .addFields(
                   { name: "User", value: message.author.tag, inline: true },
                   { name: "User ID", value: message.author.id, inline: true },
                   { name: "Attempted Message", value: message.content || "[No text content]", inline: false }
                 )
                 .setTimestamp();
-              await logChannel.send({ embeds: [embed] });
+              if (honeypotConfig.title) embed.setTitle(honeypotConfig.title);
+              if (honeypotConfig.description) {
+                embed.setDescription(honeypotConfig.description.replace("{{user.tag}}", message.author.tag).replace("<@{{user.id}}>", `<@${message.author.id}>`));
+              }
+              const thumb = honeypotConfig.thumbnailUrl === "{{user.avatar}}"
+                ? message.author.displayAvatarURL({ size: 256 })
+                : (isSafeUrl(honeypotConfig.thumbnailUrl) && honeypotConfig.thumbnailUrl ? honeypotConfig.thumbnailUrl : message.author.displayAvatarURL({ size: 256 }));
+              embed.setThumbnail(thumb);
+              if (honeypotConfig.imageUrl && isSafeUrl(honeypotConfig.imageUrl)) embed.setImage(honeypotConfig.imageUrl);
+              if (honeypotConfig.footerText) {
+                embed.setFooter({ text: honeypotConfig.footerText, iconURL: isSafeUrl(honeypotConfig.footerIcon) && honeypotConfig.footerIcon ? honeypotConfig.footerIcon : undefined });
+              }
+              const payload: any = { embeds: [embed] };
+              if (honeypotConfig.content) payload.content = honeypotConfig.content.replace("{{user.tag}}", message.author.tag);
+              await logChannel.send(payload);
             }
           } catch (e) {
             console.error("Failed to ban honeypot user:", e);
@@ -193,15 +235,16 @@ async function startServer() {
         }
 
         if (message.content.includes("!setup_verify") && message.member?.permissions.has('Administrator')) {
-          const verifyChannelId = "1471572852900892787";
+          const config = getModulesConfig().verification;
+          const verifyChannelId = config.channelId || DEFAULT_VERIFY_CHANNEL_ID;
           const verifyChannel = await message.guild?.channels.fetch(verifyChannelId).catch(() => null);
           if (verifyChannel && verifyChannel.isTextBased()) {
-            await client.user?.fetch();
+            await client?.user?.fetch();
             const embed = new EmbedBuilder()
               .setTitle(config.title)
               .setDescription(config.description)
               .setColor(config.color as any)
-              .setFooter({ text: "KOP • Security CTRL", iconURL: client.user?.displayAvatarURL() || undefined });
+              .setFooter({ text: config.footerText || "KOP • Security CTRL", iconURL: client?.user?.displayAvatarURL() || undefined });
 
             const row = new ActionRowBuilder<ButtonBuilder>()
               .addComponents(
@@ -220,38 +263,47 @@ async function startServer() {
           return;
         }
 
-        message.reply("Hello! 🤖 Hosted seamlessly via Google AI Studio. Type `@BotName !setup_verify` to setup the verification embed.");
+        message.reply("Hello! Hosted seamlessly via Google AI Studio. Type `@BotName !setup_verify` to setup the verification embed.");
       }
     });
 
-    const LOG_CHANNEL_ID = "1435153706021683244";
+    const LOG_CHANNEL_ID = DEFAULT_LOG_CHANNEL_ID;
 
     // Handle Member Join
     client.on(Events.GuildMemberAdd, async (member) => {
       // Auto-assign role
       try {
-        const autoRoleId = "1435153704251560016";
+        const autoRoleId = DEFAULT_AUTO_ROLE_ID;
         await member.roles.add(autoRoleId);
       } catch (err) {
         console.error("Error auto-assigning role:", err);
       }
 
       try {
-        const channel = await member.guild.channels.fetch(LOG_CHANNEL_ID);
+        const joinConfig = getModulesConfig().member_joined_log;
+        const targetLogId = (joinConfig.channelId && joinConfig.channelId !== "LOG_CHANNEL_ID") ? joinConfig.channelId : LOG_CHANNEL_ID;
+        const channel = await member.guild.channels.fetch(targetLogId);
         if (!channel || !channel.isTextBased()) return;
 
-        await client.user?.fetch();
-            const embed = new EmbedBuilder()
-          .setTitle("Member Joined")
-          .setColor(0x0099FF) // Blue
-          .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
-          .setDescription(`**${member.user.tag}** joined the server!`)
+        await client?.user?.fetch();
+        const thumb = joinConfig.thumbnailUrl === "{{user.avatar}}"
+          ? member.user.displayAvatarURL({ size: 256 })
+          : (isSafeUrl(joinConfig.thumbnailUrl) && joinConfig.thumbnailUrl ? joinConfig.thumbnailUrl : member.user.displayAvatarURL({ size: 256 }));
+        const embed = new EmbedBuilder()
+          .setTitle(joinConfig.title || "Member Joined")
+          .setColor((isValidHexColor(joinConfig.color) ? joinConfig.color : "#0099FF") as any)
+          .setThumbnail(thumb)
+          .setDescription((joinConfig.description || "**{{user.tag}}** joined the server!").replace("{{user.tag}}", member.user.tag).replace("<@{{user.id}}>", `<@${member.id}>`))
           .addFields(
             { name: "Account Created", value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`, inline: true },
             { name: "Member Count", value: `${member.guild.memberCount}`, inline: true },
             { name: "User ID", value: member.id, inline: false }
           )
           .setTimestamp();
+        if (joinConfig.imageUrl && isSafeUrl(joinConfig.imageUrl)) embed.setImage(joinConfig.imageUrl);
+        if (joinConfig.footerText) {
+          embed.setFooter({ text: joinConfig.footerText, iconURL: isSafeUrl(joinConfig.footerIcon) && joinConfig.footerIcon ? joinConfig.footerIcon : undefined });
+        }
 
         const row = new ActionRowBuilder<ButtonBuilder>()
           .addComponents(
@@ -269,8 +321,11 @@ async function startServer() {
               .setStyle(ButtonStyle.Secondary)
           );
 
+        const payload: any = { embeds: [embed], components: [row] };
+        if (joinConfig.content) payload.content = joinConfig.content.replace("{{user.tag}}", member.user.tag).replace("<@{{user.id}}>", `<@${member.id}>`);
+
         // @ts-ignore
-        await channel.send({ embeds: [embed], components: [row] });
+        await channel.send(payload);
       } catch (err) {
         console.error("Error handling member join:", err);
       }
@@ -305,7 +360,9 @@ async function startServer() {
     // Handle Member Leave
     client.on(Events.GuildMemberRemove, async (member) => {
       try {
-        const channel = await member.guild.channels.fetch(LOG_CHANNEL_ID);
+        const leftConfig = getModulesConfig().member_left_log;
+        const targetLogId = (leftConfig.channelId && leftConfig.channelId !== "LOG_CHANNEL_ID") ? leftConfig.channelId : LOG_CHANNEL_ID;
+        const channel = await member.guild.channels.fetch(targetLogId);
         if (!channel || !channel.isTextBased()) return;
 
         let reason = "Left voluntarily or kicked/banned.";
@@ -336,20 +393,30 @@ async function startServer() {
             console.log("Could not fetch audit logs (maybe missing permissions)");
         }
 
-        await client.user?.fetch();
-            const embed = new EmbedBuilder()
-          .setTitle("Member Left")
-          .setColor(0xFF0000) // Red
-          .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
-          .setDescription(`**${member.user.tag}** left the server.`)
+        await client?.user?.fetch();
+        const thumb = leftConfig.thumbnailUrl === "{{user.avatar}}"
+          ? member.user.displayAvatarURL({ size: 256 })
+          : (isSafeUrl(leftConfig.thumbnailUrl) && leftConfig.thumbnailUrl ? leftConfig.thumbnailUrl : member.user.displayAvatarURL({ size: 256 }));
+        const embed = new EmbedBuilder()
+          .setTitle(leftConfig.title || "Member Left")
+          .setColor((isValidHexColor(leftConfig.color) ? leftConfig.color : "#FF0000") as any)
+          .setThumbnail(thumb)
+          .setDescription((leftConfig.description || "**{{user.tag}}** left the server.").replace("{{user.tag}}", member.user.tag).replace("<@{{user.id}}>", `<@${member.id}>`))
           .addFields(
             { name: "Joined Server At", value: member.joinedTimestamp ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>` : "Unknown", inline: true },
             { name: "Roles", value: member.roles.cache.size > 1 ? member.roles.cache.filter(r => r.name !== '@everyone').map(r => r.name).join(', ') : "None", inline: true },
             { name: "Context", value: `Reason: ${reason}\nExecutor: ${executor}`, inline: false }
           )
           .setTimestamp();
+        if (leftConfig.imageUrl && isSafeUrl(leftConfig.imageUrl)) embed.setImage(leftConfig.imageUrl);
+        if (leftConfig.footerText) {
+          embed.setFooter({ text: leftConfig.footerText, iconURL: isSafeUrl(leftConfig.footerIcon) && leftConfig.footerIcon ? leftConfig.footerIcon : undefined });
+        }
 
-        await channel.send({ embeds: [embed] });
+        const payload: any = { embeds: [embed] };
+        if (leftConfig.content) payload.content = leftConfig.content.replace("{{user.tag}}", member.user.tag).replace("<@{{user.id}}>", `<@${member.id}>`);
+
+        await channel.send(payload);
       } catch (err) {
         console.error("Error handling member leave:", err);
       }
@@ -697,12 +764,25 @@ async function startServer() {
     }
   });
 
-  app.post("/api/profile", express.json(), (req, res) => {
+  app.post("/api/profile", express.json({ limit: "2mb" }), (req, res) => {
     try {
-      fs.writeFileSync(profileFile, JSON.stringify(req.body, null, 2));
+      const body = req.body || {};
+      const avatarUrl = typeof body.avatarUrl === "string" ? body.avatarUrl.trim() : "";
+      const bannerUrl = typeof body.bannerUrl === "string" ? body.bannerUrl.trim() : "";
+      if (!isSafeUrl(avatarUrl) || !isSafeUrl(bannerUrl)) {
+        return res.status(400).json({ success: false, error: "Invalid image URL scheme." });
+      }
+      const sanitized = {
+        username: typeof body.username === "string" ? body.username.slice(0, 64) : "",
+        tag: typeof body.tag === "string" ? body.tag.slice(0, 64) : "",
+        avatarUrl,
+        bannerUrl,
+        description: typeof body.description === "string" ? body.description.slice(0, 1000) : ""
+      };
+      fs.writeFileSync(profileFile, JSON.stringify(sanitized, null, 2));
       res.json({ success: true });
     } catch (err) {
-      res.json({ success: false, error: "Failed to save profile" });
+      res.status(500).json({ success: false, error: "Failed to save profile" });
     }
   });
 
@@ -710,7 +790,7 @@ async function startServer() {
   const modulesFile = path.join(process.cwd(), 'modules.json');
     const defaultModules = {
     verification: {
-      channelId: "1471572852900892787",
+      channelId: DEFAULT_VERIFY_CHANNEL_ID,
       content: "",
       title: "Are You a Human?",
       description: "Go through our This small security Wall and Discover our KOP official Discord server.",
@@ -722,7 +802,7 @@ async function startServer() {
       buttonLabel: "Start Verification 🔍"
     },
     help: {
-      channelId: "1435153705874755648",
+      channelId: DEFAULT_HELP_CHANNEL_ID,
       content: "** Get Help **",
       title: "",
       description: "Get help From The Server Modaretor , Admins\n\n⚠️ Note: Create a Help ticket only for Emergency Purpose, Do not Smap Here",
@@ -734,7 +814,7 @@ async function startServer() {
       buttonLabel: "📃 Create Ticket"
     },
     member_joined_log: {
-      channelId: "LOG_CHANNEL_ID",
+      channelId: DEFAULT_LOG_CHANNEL_ID,
       content: "",
       title: "Member Joined",
       description: "**{{user.tag}}** joined the server!",
@@ -746,7 +826,7 @@ async function startServer() {
       buttonLabel: ""
     },
     member_left_log: {
-      channelId: "LOG_CHANNEL_ID",
+      channelId: DEFAULT_LOG_CHANNEL_ID,
       content: "",
       title: "Member Left",
       description: "**{{user.tag}}** left the server.",
@@ -758,9 +838,9 @@ async function startServer() {
       buttonLabel: ""
     },
     honeypot: {
-      channelId: "1473634177403338782",
+      channelId: DEFAULT_LOG_CHANNEL_ID,
       content: "",
-      title: "🚨 Honeypot Triggered",
+      title: "Honeypot Triggered",
       description: "**{{user.tag}}** was banned for messaging in the honeypot channel without the verified role.",
       color: "#FF0000",
       imageUrl: "",
@@ -770,7 +850,7 @@ async function startServer() {
       buttonLabel: ""
     },
     welcome: {
-      channelId: "1435153705157787732",
+      channelId: DEFAULT_WELCOME_CHANNEL_ID,
       content: "",
       title: "",
       description: "** <:emoji_1:1473569796523036837> Thanks for joining The official Discord server of** *👑 Kingdom of powers* <@{{user.id}}>  ** You can introduce yourself In front of the Other members Here <#1435153705497264204> **, **And Read the Rules To Get started here: <#1435153705157787734> **.",
@@ -782,7 +862,7 @@ async function startServer() {
       buttonLabel: ""
     },
     production: {
-      channelId: "1435153705497264199",
+      channelId: DEFAULT_PRODUCTION_CHANNEL_ID,
       content: "",
       title: "Join the Production Team of **KOP** !",
       description: "Send A Request for Joining the Production Teame By clicking on the Send Request Button Billow -",
@@ -811,10 +891,38 @@ async function startServer() {
 
   app.post("/api/modules", express.json(), (req, res) => {
     try {
-      fs.writeFileSync(modulesFile, JSON.stringify(req.body, null, 2));
-      res.json({ success: true });
+      const incoming = req.body;
+      if (!incoming || typeof incoming !== "object") {
+        return res.status(400).json({ success: false, error: "Invalid modules payload." });
+      }
+      const allowedKeys = Object.keys(defaultModules) as Array<keyof typeof defaultModules>;
+      const sanitized: Record<string, any> = { ...getModulesConfig() };
+      for (const key of allowedKeys) {
+        const mod = incoming[key];
+        if (!mod || typeof mod !== "object") continue;
+        const imageUrl = typeof mod.imageUrl === "string" ? mod.imageUrl.trim() : "";
+        const thumbnailUrl = typeof mod.thumbnailUrl === "string" ? mod.thumbnailUrl.trim() : "";
+        const footerIcon = typeof mod.footerIcon === "string" ? mod.footerIcon.trim() : "";
+        if (!isSafeUrl(imageUrl) || !isSafeUrl(thumbnailUrl) || !isSafeUrl(footerIcon)) {
+          return res.status(400).json({ success: false, error: `Invalid URL in module "${key}".` });
+        }
+        sanitized[key] = {
+          channelId: typeof mod.channelId === "string" ? mod.channelId.trim().slice(0, 64) : defaultModules[key].channelId,
+          content: typeof mod.content === "string" ? mod.content.slice(0, 2000) : "",
+          title: typeof mod.title === "string" ? mod.title.slice(0, 256) : "",
+          description: typeof mod.description === "string" ? mod.description.slice(0, 4000) : "",
+          color: isValidHexColor(mod.color) ? mod.color : defaultModules[key].color,
+          imageUrl,
+          thumbnailUrl,
+          footerText: typeof mod.footerText === "string" ? mod.footerText.slice(0, 256) : "",
+          footerIcon,
+          buttonLabel: typeof mod.buttonLabel === "string" ? mod.buttonLabel.slice(0, 80) : ""
+        };
+      }
+      fs.writeFileSync(modulesFile, JSON.stringify(sanitized, null, 2));
+      res.json({ success: true, data: sanitized });
     } catch (err) {
-      res.json({ success: false, error: "Failed to save modules" });
+      res.status(500).json({ success: false, error: "Failed to save modules" });
     }
   });
 
@@ -838,6 +946,9 @@ async function startServer() {
 
   app.post("/api/guilds/:id/leave", async (req, res) => {
     try {
+      if (!isSnowflake(req.params.id)) {
+        return res.status(400).json({ error: "Invalid server ID" });
+      }
       if (!client || !client.isReady()) {
         return res.status(400).json({ error: "Bot is not ready" });
       }
@@ -858,7 +969,17 @@ async function startServer() {
       status: botStatus, 
       bot: botInfo, 
       hasToken: !!token,
-      appUrl: process.env.APP_URL || "" 
+      clientId: botInfo?.id || process.env.DISCORD_CLIENT_ID || "",
+      appUrl: process.env.APP_URL || "",
+      envStatus: {
+        DISCORD_BOT_TOKEN: !!process.env.DISCORD_BOT_TOKEN,
+        APP_URL: !!process.env.APP_URL,
+        DISCORD_CLIENT_ID: !!process.env.DISCORD_CLIENT_ID,
+        DISCORD_LOG_CHANNEL_ID: !!process.env.DISCORD_LOG_CHANNEL_ID,
+        DISCORD_HONEYPOT_CHANNEL_ID: !!process.env.DISCORD_HONEYPOT_CHANNEL_ID,
+        DISCORD_VERIFIED_ROLE_ID: !!process.env.DISCORD_VERIFIED_ROLE_ID,
+        YOUTUBE_CHANNEL_HANDLE: !!process.env.YOUTUBE_CHANNEL_HANDLE,
+      }
     });
   });
 
@@ -1074,11 +1195,16 @@ async function startServer() {
   }
 
   
-  // Clever trick: Self-ping external Cloud Run URLs to prevent the container from sleeping
+  // Keep-alive self-ping driven by environment variables (no hardcoded URLs in repo)
   setInterval(() => {
+    const extraUrls = (process.env.KEEPALIVE_URLS || "")
+      .split(",")
+      .map(u => u.trim())
+      .filter(u => /^https?:\/\//i.test(u));
+    const appUrl = process.env.APP_URL?.trim();
     const urls = [
-      "https://ais-dev-ttr76jnde2wfr3h52yj3qj-532949987714.asia-southeast1.run.app/api/keepalive",
-      "https://ais-pre-ttr76jnde2wfr3h52yj3qj-532949987714.asia-southeast1.run.app/api/keepalive",
+      ...(appUrl && /^https?:\/\//i.test(appUrl) ? [`${appUrl.replace(/\/$/, "")}/api/keepalive`] : []),
+      ...extraUrls,
       `http://localhost:${PORT}/api/keepalive`
     ];
     urls.forEach(url => {
