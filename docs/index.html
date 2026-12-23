@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KOP Bot — Discord Automation Dashboard</title>
+    <meta
+      name="description"
+      content="Self-hosted Discord bot featuring verification, tickets, welcome messages, honeypot protection, and audit logs. Developed by Equinox Pixel."
+    />
+    <meta property="og:title" content="KOP Bot — Discord Automation Dashboard" />
+    <meta
+      property="og:description"
+      content="Self-hosted Discord bot featuring verification, tickets, welcome messages, honeypot protection, and audit logs."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      :root {
+        --bg: #0e0f11;
+        --surface: #16181c;
+        --surface-2: #111215;
+        --border: #25282f;
+        --border-hover: #343942;
+        --text: #eceef2;
+        --muted: #949ba4;
+        --subtle: #6d737c;
+        --accent: #5865f2;
+        --accent-hover: #4752c4;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      code {
+        font-family: 'IBM Plex Mono', ui-monospace, monospace;
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 40px 20px 64px;
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+      }
+      .nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .brand {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        height: 40px;
+        padding: 0 16px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 500;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+      }
+      .btn-primary {
+        background: var(--accent);
+        color: #fff;
+      }
+      .btn-primary:hover {
+        background: var(--accent-hover);
+      }
+      .btn-secondary {
+        background: #23262d;
+        border: 1px solid var(--border-hover);
+        color: var(--text);
+      }
+      .btn-secondary:hover {
+        background: #2d313a;
+      }
+      .hero {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 36px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .hero h1 {
+        margin: 0;
+        font-size: clamp(28px, 4vw, 40px);
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+      }
+      .hero p {
+        margin: 0;
+        max-width: 640px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding-top: 6px;
+      }
+      .note {
+        font-size: 13px;
+        color: var(--subtle);
+        border-top: 1px solid var(--border);
+        padding-top: 16px;
+        margin-top: 4px;
+      }
+      .section-title {
+        margin: 0 0 12px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 14px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .card-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .icon-box {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: var(--surface-2);
+        border: 1px solid #2c303a;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .card h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .card p {
+        margin: 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .credits {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .credits-head {
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--border);
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .credits-list {
+        display: flex;
+        flex-direction: column;
+      }
+      .credit-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .credit-row:last-child {
+        border-bottom: 0;
+      }
+      .credit-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .credit-label {
+        font-size: 12px;
+        color: var(--subtle);
+      }
+      .credit-name {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      details.policy {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      details.policy summary {
+        list-style: none;
+        cursor: pointer;
+        padding: 16px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      details.policy summary::-webkit-details-marker {
+        display: none;
+      }
+      details.policy summary:hover {
+        background: #1a1d23;
+      }
+      details.policy[open] .chevron {
+        transform: rotate(180deg);
+      }
+      .chevron {
+        transition: transform 0.2s ease;
+        flex-shrink: 0;
+      }
+      .policy-body {
+        padding: 20px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        font-size: 14px;
+        color: #c5cad3;
+      }
+      .policy-body h4 {
+        margin: 0;
+        font-size: 16px;
+        color: var(--text);
+      }
+      .policy-body h5 {
+        margin: 0 0 6px;
+        font-size: 14px;
+        color: var(--text);
+      }
+      .policy-body p {
+        margin: 0 0 8px;
+      }
+      .policy-body p:last-child {
+        margin-bottom: 0;
+      }
+      .policy-summary {
+        border-top: 1px solid var(--border);
+        padding-top: 14px;
+        font-size: 13px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .policy-summary strong {
+        color: var(--text);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <nav class="nav">
+        <span class="brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#eceef2" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 12a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
+            <path d="M14 12a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
+            <path d="M15.5 17c0 1 1.5 3 2 3c1.5 0 2.833 -1.667 3.5 -3c.667 -1.667 .5 -5.833 -1.5 -11.5c-1.457 -1.015 -3 -1.34 -4.5 -1.5l-.972 1.923a11.913 11.913 0 0 0 -4.053 0l-.975 -1.923c-1.5 .16 -3.043 .485 -4.5 1.5c-2 5.667 -2.167 9.833 -1.5 11.5c.667 1.333 2 3 3.5 3c.5 0 2 -2 2 -3" />
+            <path d="M7 16.5c3.5 1 6.5 1 10 0" />
+          </svg>
+          KOP Bot
+        </span>
+        <a
+          class="btn btn-secondary"
+          href="https://discord.com/app"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Open Discord
+        </a>
+      </nav>
+
+      <section class="hero">
+        <h1>Automated moderation and server management for Discord.</h1>
+        <p>
+          KOP Bot combines CAPTCHA verification, private support tickets, production team
+          applications, welcome messages, honeypot anti-spam protection, and live audit logs behind
+          a clean operator dashboard.
+        </p>
+        <div class="actions">
+          <a
+            class="btn btn-primary"
+            href="https://discord.com/developers/applications"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Discord Developer Portal
+          </a>
+          <a
+            class="btn btn-secondary"
+            href="https://render.com"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Hosting on Render
+          </a>
+        </div>
+        <p class="note">
+          GitHub Pages hosts this static project overview. The live Discord bot and full
+          interactive dashboard run on Render using <code>npm run build</code> and
+          <code>npm start</code>, kept awake by scheduled pings to <code>/api/keepalive</code>.
+        </p>
+      </section>
+
+      <section>
+        <h2 class="section-title">Included modules</h2>
+        <div class="grid">
+          <article class="card">
+            <div class="card-head">
+              <div class="icon-box">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c5cad3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3" />
+                </svg>
+              </div>
+              <h3>Verification</h3>
+            </div>
+            <p>Interactive CAPTCHA wall that locks unverified members out until they pass.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div class="icon-box">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c5cad3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 9h8" />
+                  <path d="M8 13h6" />
+                  <path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12" />
+                </svg>
+              </div>
+              <h3>Help &amp; Tickets</h3>
+            </div>
+            <p>One-click support ticket creation with private moderator channels and slash close.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div class="icon-box">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c5cad3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 9v4" />
+                  <path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0" />
+                  <path d="M12 16h.01" />
+                </svg>
+              </div>
+              <h3>Honeypot Protection</h3>
+            </div>
+            <p>Monitors a trap channel and automatically deletes and bans unverified spammers.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div class="icon-box">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c5cad3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0" />
+                  <path d="M16 19h6" />
+                  <path d="M19 16v6" />
+                  <path d="M6 21v-2a4 4 0 0 1 4 -4h4" />
+                </svg>
+              </div>
+              <h3>Welcome &amp; Audit Logs</h3>
+            </div>
+            <p>Customizable join welcomes, auto-roles, moderation buttons, and live event logs.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="credits">
+        <div class="credits-head">Credits</div>
+        <div class="credits-list">
+          <div class="credit-row">
+            <div>
+              <div class="credit-label">Developer</div>
+              <div class="credit-name">Equinox Pixel</div>
+            </div>
+          </div>
+
+          <div class="credit-row">
+            <div class="credit-left">
+              <div class="icon-box">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#eceef2" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5" />
+                </svg>
+              </div>
+              <div>
+                <div class="credit-label">Source &amp; Pages</div>
+                <div class="credit-name">GitHub</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="credit-row">
+            <div class="credit-left">
+              <div class="icon-box">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#eceef2" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878" />
+                </svg>
+              </div>
+              <div>
+                <div class="credit-label">Runtime Hosting</div>
+                <div class="credit-name">Render</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="credit-row">
+            <div class="credit-left">
+              <div class="icon-box">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#eceef2" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" />
+                  <path d="M12 7v5l3 3" />
+                </svg>
+              </div>
+              <div>
+                <div class="credit-label">Keep-Alive Scheduler</div>
+                <div class="credit-name">cron-job.org</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <details class="policy">
+        <summary>
+          <span class="credit-left">
+            <span class="icon-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c5cad3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+                <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2" />
+                <path d="M9 9l1 0" />
+                <path d="M9 13l6 0" />
+                <path d="M9 17l6 0" />
+              </svg>
+            </span>
+            <span>
+              <span class="credit-name" style="display:block">Terms &amp; Policy</span>
+              <span class="credit-label" style="display:block">Bot ownership, development, and hosting statement by Equinox Studio.</span>
+            </span>
+          </span>
+          <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#949ba4" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 9l6 6l6 -6" />
+          </svg>
+        </summary>
+        <div class="policy-body">
+          <h4>Policy &amp; Service – Bot Ownership, Development &amp; Hosting</h4>
+          <div>
+            <h5>1. Development &amp; Technical Credits</h5>
+            <p>This Discord Bot, along with its Dashboard and associated functionalities, has been designed and developed by <strong>EQNS (Equinox Studios)</strong>, with <strong>Equinox Pixel</strong> serving as its primary developer.</p>
+            <p>EQNS is responsible for the bot's development, dashboard, technical implementation, and related functionalities.</p>
+          </div>
+          <div>
+            <h5>2. Ownership &amp; Administration</h5>
+            <p>Although the bot and its Dashboard are developed by the EQNS team, <strong>the project is not owned by EQNS or Equinox Pixel.</strong></p>
+            <p>The bot is exclusively owned and administered by <strong>KOP Studio (Kingdom of Powers)</strong> and its designated representatives, including <strong>Reno</strong>.</p>
+            <p>KOP Studio retains ownership and administrative authority over the bot and its intended use within its Discord community.</p>
+          </div>
+          <div>
+            <h5>3. Purpose &amp; Intended Use</h5>
+            <p>This bot has been developed specifically for the <strong>Kingdom of Powers (KOP) Discord Server</strong>.</p>
+            <p>Its primary purpose is to support the server's management, moderation, administration, and security. Its features are intended to help the KOP team maintain a safer, more organized, and better-managed Discord community.</p>
+          </div>
+          <div>
+            <h5>4. Free Development &amp; Service</h5>
+            <p>The bot and its associated Dashboard have been provided to the <strong>KOP team completely free of charge</strong>.</p>
+            <p>No development or service fee is being charged to KOP Studio for providing this bot.</p>
+            <p>Additionally, the EQNS infrastructure and hosting services used to operate the bot are provided through free, secured services. EQNS supports the project's technical operation without charging KOP Studio for these services.</p>
+          </div>
+          <div>
+            <h5>5. Hosting &amp; Infrastructure</h5>
+            <p>Although the bot and its Dashboard operate through the infrastructure and services of <strong>Equinox Studios</strong>, this does not establish ownership of the bot by EQNS.</p>
+            <p>EQNS acts solely as the development and technical service provider, responsible for the infrastructure supporting the project's operation.</p>
+            <p>The bot's ownership and administration remain with KOP Studio and its designated owners.</p>
+          </div>
+          <div>
+            <h5>6. Third-Party Independence</h5>
+            <p>This bot is an independently developed project and is not owned, operated, or managed by any unrelated third-party Discord bot service or platform.</p>
+            <p>Its development, hosting, and administration arrangements are separate from external third-party bot providers.</p>
+          </div>
+          <div class="policy-summary">
+            <div><strong>Development &amp; Technical Support:</strong> EQNS – Equinox Studios</div>
+            <div><strong>Primary Developer:</strong> Equinox Pixel</div>
+            <div><strong>Project Owner:</strong> KOP Studio – Kingdom of Powers</div>
+            <div><strong>Bot Administration:</strong> KOP Team &amp; Reno</div>
+            <div><strong>Service Cost:</strong> Free of Charge</div>
+            <div><strong>Primary Purpose:</strong> Discord Server Management, Moderation &amp; Security</div>
+          </div>
+          <div>
+            <p style="font-style:italic;color:#eceef2">EQNS develops and supports the technology. KOP Studio owns and manages the project.</p>
+            <p style="font-size:12px;color:#7c838e">Written by Equinox Studio</p>
+          </div>
+        </div>
+      </details>
+    </main>
+  </body>
+</html>

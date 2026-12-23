@@ -28,7 +28,15 @@ Copy `.env.example` to `.env` for local development, or configure these variable
 
 ```bash
 npm install
-npm run dev     # Start dev server (Express + Vite on port 3000)
-npm run build   # Build client and server bundle
-npm start       # Run production build
+npm run dev         # Start dev server (Express + Vite on port 3000)
+npm run build       # Build client and server bundle
+npm run build:pages # Build static frontend with relative paths for GitHub Pages
+npm start           # Run production build
 ```
+
+## GitHub Pages
+
+GitHub Pages only serves static files, so the live Discord bot and `/api/*` endpoints must still run on Render.
+
+- **Static page (no build step or workflow file needed):** In GitHub → **Settings → Pages**, set **Source** to **Deploy from a branch**, pick `main` and folder `/docs` (serves `docs/index.html`).
+

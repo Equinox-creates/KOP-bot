@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Check,
-  ChevronDown,
-  Copy,
-  ExternalLink,
-  LogOut,
-  QrCode,
-  RefreshCw,
-  Server,
-  X,
-} from 'lucide-react';
+  IconCheck,
+  IconChevronDown,
+  IconCopy,
+  IconExternalLink,
+  IconLogout,
+  IconQrcode,
+  IconRefresh,
+  IconServer2,
+  IconX,
+} from '@tabler/icons-react';
 import type { GuildSummary } from '../types';
 
 interface InviteModalProps {
@@ -100,7 +100,7 @@ export function InviteModal({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#25282f] shrink-0">
           <div className="flex items-center gap-2.5">
-            <QrCode className="w-5 h-5 text-[#949ba4]" />
+            <IconQrcode size={20} stroke={1.75} className="text-[#949ba4]" />
             <h2 id="invite-modal-title" className="text-base font-semibold text-[#eceef2]">
               Add bot to a server
             </h2>
@@ -111,7 +111,7 @@ export function InviteModal({
             aria-label="Close modal"
             className="w-9 h-9 rounded-lg flex items-center justify-center text-[#949ba4] hover:text-[#eceef2] hover:bg-[#23262d] transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <IconX size={18} stroke={1.75} />
           </button>
         </div>
 
@@ -157,9 +157,9 @@ export function InviteModal({
                     className="h-10 w-10 shrink-0 rounded-lg bg-[#23262d] hover:bg-[#2d313a] border border-[#2c303a] text-[#eceef2] flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {copied ? (
-                      <Check className="w-4 h-4 text-[#23a55a]" />
+                      <IconCheck size={16} stroke={2} className="text-[#23a55a]" />
                     ) : (
-                      <Copy className="w-4 h-4" />
+                      <IconCopy size={16} stroke={1.75} />
                     )}
                   </button>
                 </div>
@@ -172,7 +172,7 @@ export function InviteModal({
                   rel="noopener noreferrer"
                   className="w-full h-10 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                 >
-                  <ExternalLink className="w-4 h-4" />
+                  <IconExternalLink size={16} stroke={1.75} />
                   Invite manually
                 </a>
               ) : (
@@ -181,7 +181,7 @@ export function InviteModal({
                   disabled
                   className="w-full h-10 rounded-lg bg-[#23262d] text-[#6d737c] text-sm font-medium flex items-center justify-center gap-2 cursor-not-allowed"
                 >
-                  <ExternalLink className="w-4 h-4" />
+                  <IconExternalLink size={16} stroke={1.75} />
                   Invite manually
                 </button>
               )}
@@ -201,13 +201,15 @@ export function InviteModal({
                 aria-expanded={serversExpanded}
                 className="flex items-center gap-2 text-sm font-semibold text-[#eceef2] hover:text-white transition-colors cursor-pointer"
               >
-                <Server className="w-4 h-4 text-[#949ba4]" />
+                <IconServer2 size={16} stroke={1.75} className="text-[#949ba4]" />
                 <span>Connected servers</span>
                 <span className="text-xs font-mono text-[#7c838e] tabular-nums">
                   ({guilds.length})
                 </span>
-                <ChevronDown
-                  className={`w-4 h-4 text-[#949ba4] transition-transform duration-150 ${
+                <IconChevronDown
+                  size={16}
+                  stroke={1.75}
+                  className={`text-[#949ba4] transition-transform duration-150 ${
                     serversExpanded ? 'rotate-180' : ''
                   }`}
                 />
@@ -220,7 +222,11 @@ export function InviteModal({
                   disabled={guildsLoading}
                   className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#949ba4] hover:text-[#eceef2] hover:bg-[#23262d] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${guildsLoading ? 'animate-spin' : ''}`} />
+                  <IconRefresh
+                    size={14}
+                    stroke={1.75}
+                    className={guildsLoading ? 'animate-spin' : ''}
+                  />
                   Refresh
                 </button>
               )}
@@ -314,7 +320,7 @@ export function InviteModal({
                             onClick={() => setConfirmKickId(guild.id)}
                             className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#f2787b] hover:text-white hover:bg-[#da373c] border border-[#da373c]/30 hover:border-[#da373c] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                           >
-                            <LogOut className="w-3.5 h-3.5" />
+                            <IconLogout size={14} stroke={1.75} />
                             Kick bot
                           </button>
                         )}

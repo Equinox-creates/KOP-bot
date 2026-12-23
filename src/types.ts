@@ -27,6 +27,13 @@ export interface ServerData {
   envStatus?: EnvStatus;
 }
 
+export interface MonitorSample {
+  timestamp: number;
+  rssMb: number;
+  heapUsedMb: number;
+  pingMs: number | null;
+}
+
 export interface MonitorData {
   success: boolean;
   uptime: number;
@@ -41,6 +48,7 @@ export interface MonitorData {
     users: number;
     channels: number;
   } | null;
+  history?: MonitorSample[];
 }
 
 export interface ProfileData {
@@ -90,6 +98,65 @@ export interface GuildSummary {
   name: string;
   icon: string | null;
   memberCount: number;
+}
+
+export type CustomModuleTrigger =
+  | 'manual'
+  | 'command'
+  | 'keyword'
+  | 'member_join'
+  | 'member_leave';
+
+export type CustomModuleAction =
+  | 'send_message'
+  | 'reply_dm'
+  | 'add_role'
+  | 'delete_trigger';
+
+export type CustomModuleButtonStyle =
+  | 'Primary'
+  | 'Secondary'
+  | 'Success'
+  | 'Danger'
+  | 'Link';
+
+export interface CustomEmbedField {
+  name: string;
+  value: string;
+  inline: boolean;
+}
+
+export interface CustomModule {
+  id: string;
+  name: string;
+  summary: string;
+  enabled: boolean;
+  triggerType: CustomModuleTrigger;
+  triggerValue: string;
+  channelId: string;
+  watchChannelId: string;
+  roleId: string;
+  actionType: CustomModuleAction;
+  cooldownSeconds: number;
+  content: string;
+  authorName: string;
+  authorIconUrl: string;
+  title: string;
+  titleUrl: string;
+  description: string;
+  color: string;
+  imageUrl: string;
+  thumbnailUrl: string;
+  footerText: string;
+  footerIcon: string;
+  timestamp: boolean;
+  fields: CustomEmbedField[];
+  buttonEnabled: boolean;
+  buttonLabel: string;
+  buttonStyle: CustomModuleButtonStyle;
+  buttonUrl: string;
+  buttonReply: string;
+  buttonRoleId: string;
 }
 
 export interface ToastMessage {

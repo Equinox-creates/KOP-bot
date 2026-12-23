@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Check, Image as ImageIcon, Info, Upload, X } from 'lucide-react';
+import { IconCheck, IconInfoCircle, IconPhoto, IconUpload, IconX } from '@tabler/icons-react';
 
 interface MediaModalProps {
   type: 'avatar' | 'banner' | null;
@@ -34,7 +34,7 @@ export function MediaModal({ type, value, onChange, onClose, onConfirm }: MediaM
       <div className="relative w-full max-w-xl bg-[#16181c] border border-[#25282f] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#25282f]">
           <h2 className="text-base font-semibold text-[#eceef2] flex items-center gap-2">
-            <ImageIcon className="w-4 h-4 text-[#949ba4]" />
+            <IconPhoto size={18} stroke={1.75} className="text-[#949ba4]" />
             {isAvatar ? 'Update bot avatar' : 'Update bot banner'}
           </h2>
           <button
@@ -43,13 +43,13 @@ export function MediaModal({ type, value, onChange, onClose, onConfirm }: MediaM
             aria-label="Close modal"
             className="w-9 h-9 rounded-lg flex items-center justify-center text-[#949ba4] hover:text-[#eceef2] hover:bg-[#23262d] transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <IconX size={18} stroke={1.75} />
           </button>
         </div>
 
         <div className="p-6 space-y-5 overflow-y-auto">
           <div className="flex items-start gap-2.5 text-xs text-[#949ba4]">
-            <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#7c838e]" />
+            <IconInfoCircle size={16} stroke={1.75} className="shrink-0 mt-0.5 text-[#7c838e]" />
             <p className="leading-relaxed">
               {isAvatar
                 ? 'Recommended size: 512x512 px or larger (1:1 aspect ratio).'
@@ -66,7 +66,7 @@ export function MediaModal({ type, value, onChange, onClose, onConfirm }: MediaM
               className="flex-1 min-w-0 h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-sm text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
             />
             <label className="h-10 px-4 rounded-lg bg-[#23262d] hover:bg-[#2d313a] border border-[#2c303a] text-[#eceef2] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0 whitespace-nowrap">
-              <Upload className="w-4 h-4 text-[#949ba4]" />
+              <IconUpload size={16} stroke={1.75} className="text-[#949ba4]" />
               Upload
               <input
                 type="file"
@@ -141,7 +141,7 @@ export function MediaModal({ type, value, onChange, onClose, onConfirm }: MediaM
             onClick={onConfirm}
             className="h-9 px-4 rounded-lg text-sm font-medium text-white bg-[#5865f2] hover:bg-[#4752c4] flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Check className="w-4 h-4" />
+            <IconCheck size={16} stroke={2} />
             Apply
           </button>
         </div>

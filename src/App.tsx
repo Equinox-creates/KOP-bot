@@ -1,41 +1,45 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity,
-  AlertCircle,
-  AlertTriangle,
-  ArrowRight,
-  Briefcase,
-  Check,
-  CheckCircle2,
-  Copy,
-  ExternalLink,
-  Info,
-  LayoutDashboard,
-  Loader2,
-  Menu,
-  MessageSquare,
-  Pen,
-  Plus,
-  Power,
-  RefreshCw,
-  RotateCcw,
-  Save,
-  Send,
-  Settings,
-  Shield,
-  ShieldAlert,
-  SlidersHorizontal,
-  Upload,
-  UserMinus,
-  UserPlus,
-  X,
-} from 'lucide-react';
+  IconActivity,
+  IconAdjustmentsHorizontal,
+  IconAlertCircle,
+  IconAlertTriangle,
+  IconArrowRight,
+  IconBriefcase,
+  IconCheck,
+  IconCircleCheck,
+  IconDeviceFloppy,
+  IconExternalLink,
+  IconInfoCircle,
+  IconLayersIntersect,
+  IconLayoutDashboard,
+  IconLoader2,
+  IconMenu2,
+  IconMessage,
+  IconPencil,
+  IconPlus,
+  IconPower,
+  IconRefresh,
+  IconRotateClockwise,
+  IconSend,
+  IconSettings,
+  IconShield,
+  IconShieldExclamation,
+  IconTrash,
+  IconUpload,
+  IconUserMinus,
+  IconUserPlus,
+  IconX,
+} from '@tabler/icons-react';
 import { BotImage } from './components/BotImage';
 import { CreditsView } from './components/CreditsView';
+import { CustomModuleModal } from './components/CustomModuleModal';
 import { InviteModal } from './components/InviteModal';
 import { MediaModal } from './components/MediaModal';
 import { ModuleEditorModal } from './components/ModuleEditorModal';
+import { MonitorCharts } from './components/MonitorCharts';
 import type {
+  CustomModule,
   DiscordResource,
   GuildSummary,
   ModuleConfig,
@@ -53,7 +57,7 @@ interface ModuleMeta {
   key: ModuleKey;
   title: string;
   description: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ size?: number; stroke?: number; className?: string }>;
   triggerEndpoint?: string;
   triggerMethod?: 'GET' | 'POST';
   triggerLabel?: string;
@@ -65,7 +69,7 @@ const MODULE_LIST: ModuleMeta[] = [
     key: 'verification',
     title: 'Verification',
     description: 'Posts the CAPTCHA verification wall with a button for new members.',
-    icon: Shield,
+    icon: IconShield,
     triggerEndpoint: '/api/send_verification',
     triggerMethod: 'POST',
     triggerLabel: 'Send embed',
@@ -74,7 +78,7 @@ const MODULE_LIST: ModuleMeta[] = [
     key: 'help',
     title: 'Help & Tickets',
     description: 'Posts the support desk embed that opens private ticket channels.',
-    icon: MessageSquare,
+    icon: IconMessage,
     triggerEndpoint: '/api/trigger-help',
     triggerMethod: 'GET',
     triggerLabel: 'Send embed',
@@ -83,7 +87,7 @@ const MODULE_LIST: ModuleMeta[] = [
     key: 'production',
     title: 'Production Team',
     description: 'Posts the recruitment prompt that creates application channels.',
-    icon: Briefcase,
+    icon: IconBriefcase,
     triggerEndpoint: '/api/trigger-production',
     triggerMethod: 'GET',
     triggerLabel: 'Send embed',
@@ -92,7 +96,7 @@ const MODULE_LIST: ModuleMeta[] = [
     key: 'welcome',
     title: 'Welcome Message',
     description: 'Automatically greets new members when they join the server.',
-    icon: UserPlus,
+    icon: IconUserPlus,
     triggerEndpoint: '/api/trigger-welcome',
     triggerMethod: 'GET',
     triggerLabel: 'Send test',
@@ -101,21 +105,21 @@ const MODULE_LIST: ModuleMeta[] = [
     key: 'honeypot',
     title: 'Honeypot Log',
     description: 'Alert format posted to your log channel when an unverified user triggers the trap.',
-    icon: ShieldAlert,
+    icon: IconShieldExclamation,
     autoLabel: 'Automatic on ban',
   },
   {
     key: 'member_joined_log',
     title: 'Member Joined Log',
     description: 'Log format posted with moderation actions whenever someone joins.',
-    icon: UserPlus,
+    icon: IconUserPlus,
     autoLabel: 'Automatic on join',
   },
   {
     key: 'member_left_log',
     title: 'Member Left Log',
     description: 'Log format posted with audit context whenever someone leaves or is removed.',
-    icon: UserMinus,
+    icon: IconUserMinus,
     autoLabel: 'Automatic on leave',
   },
 ];
@@ -123,14 +127,14 @@ const MODULE_LIST: ModuleMeta[] = [
 const NAV_ITEMS: Array<{
   id: TabId;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ size?: number; stroke?: number; className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-  { id: 'general', label: 'Profile', icon: Settings },
-  { id: 'monitor', label: 'Monitor', icon: Activity },
-  { id: 'actions', label: 'Modules', icon: SlidersHorizontal },
-  { id: 'setup', label: 'Configuration', icon: Shield },
-  { id: 'credits', label: 'Credits', icon: Info },
+  { id: 'dashboard', label: 'Overview', icon: IconLayoutDashboard },
+  { id: 'general', label: 'Profile', icon: IconSettings },
+  { id: 'monitor', label: 'Monitor', icon: IconActivity },
+  { id: 'actions', label: 'Modules', icon: IconAdjustmentsHorizontal },
+  { id: 'setup', label: 'Configuration', icon: IconShield },
+  { id: 'credits', label: 'Credits', icon: IconInfoCircle },
 ];
 
 const DEFAULT_PROFILE: ProfileData = {
@@ -214,6 +218,14 @@ export default function App() {
   const [channels, setChannels] = useState<DiscordResource[]>([]);
   const [roles, setRoles] = useState<DiscordResource[]>([]);
 
+  // Custom Modules State
+  const [customModules, setCustomModules] = useState<CustomModule[]>([]);
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [editingCustomModule, setEditingCustomModule] = useState<CustomModule | null>(null);
+  const [isSavingCustom, setIsSavingCustom] = useState(false);
+  const [triggeringCustomId, setTriggeringCustomId] = useState<string | null>(null);
+  const [confirmDeleteCustomId, setConfirmDeleteCustomId] = useState<string | null>(null);
+
   // Media Modal & Guards
   const [activeModal, setActiveModal] = useState<'avatar' | 'banner' | null>(null);
   const [tempMediaUrl, setTempMediaUrl] = useState('');
@@ -222,7 +234,6 @@ export default function App() {
 
   // Feedback
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const [copiedKeepalive, setCopiedKeepalive] = useState(false);
 
   const showToast = useCallback((kind: ToastMessage['kind'], text: string) => {
     const id = Date.now();
@@ -273,12 +284,14 @@ export default function App() {
   useEffect(() => {
     const loadInit = async () => {
       try {
-        const [profileRes, modulesRes] = await Promise.all([
+        const [profileRes, modulesRes, customRes] = await Promise.all([
           fetch('/api/profile'),
           fetch('/api/modules'),
+          fetch('/api/custom-modules'),
         ]);
         const profileJson = await profileRes.json();
         const modulesJson = await modulesRes.json();
+        const customJson = await customRes.json();
         if (profileJson.success && profileJson.data) {
           const merged: ProfileData = {
             username: profileJson.data.username || '',
@@ -296,6 +309,9 @@ export default function App() {
         }
         if (modulesJson.success && modulesJson.data) {
           setModulesConfig(modulesJson.data);
+        }
+        if (customJson.success && Array.isArray(customJson.data)) {
+          setCustomModules(customJson.data);
         }
       } catch (err) {
         console.error('Failed to load initial data', err);
@@ -363,12 +379,14 @@ export default function App() {
   }, [pendingOfflineSync]);
 
   useEffect(() => {
-    const locked = Boolean(activeModal || showUnsavedDialog || showInviteModal || activeModuleEdit);
+    const locked = Boolean(
+      activeModal || showUnsavedDialog || showInviteModal || activeModuleEdit || customModalOpen
+    );
     document.body.style.overflow = locked ? 'hidden' : '';
     return () => {
       document.body.style.overflow = '';
     };
-  }, [activeModal, showUnsavedDialog, showInviteModal, activeModuleEdit]);
+  }, [activeModal, showUnsavedDialog, showInviteModal, activeModuleEdit, customModalOpen]);
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -567,14 +585,86 @@ export default function App() {
     }
   };
 
+  const openCreateCustomModule = () => {
+    setEditingCustomModule(null);
+    setCustomModalOpen(true);
+    if (data?.bot) {
+      fetchGuildResources();
+    }
+  };
+
+  const openEditCustomModule = (mod: CustomModule) => {
+    setEditingCustomModule(mod);
+    setCustomModalOpen(true);
+    if (data?.bot) {
+      fetchGuildResources();
+    }
+  };
+
+  const saveCustomModule = async (mod: CustomModule, isNew: boolean) => {
+    setIsSavingCustom(true);
+    try {
+      const url = isNew ? '/api/custom-modules' : `/api/custom-modules/${mod.id}`;
+      const method = isNew ? 'POST' : 'PUT';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mod),
+      });
+      const json = await res.json();
+      if (res.ok && json.success && Array.isArray(json.data)) {
+        setCustomModules(json.data);
+        setCustomModalOpen(false);
+        setEditingCustomModule(null);
+        showToast('success', isNew ? `Created "${mod.name}".` : `Updated "${mod.name}".`);
+      } else {
+        showToast('error', json.error || 'Could not save custom module.');
+      }
+    } catch {
+      showToast('error', 'Could not save custom module.');
+    } finally {
+      setIsSavingCustom(false);
+    }
+  };
+
+  const deleteCustomModule = async (mod: CustomModule) => {
+    try {
+      const res = await fetch(`/api/custom-modules/${mod.id}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (res.ok && json.success && Array.isArray(json.data)) {
+        setCustomModules(json.data);
+        setConfirmDeleteCustomId(null);
+        showToast('success', `Deleted "${mod.name}".`);
+      } else {
+        showToast('error', json.error || 'Failed to delete module.');
+      }
+    } catch {
+      showToast('error', 'Failed to delete module.');
+    }
+  };
+
+  const triggerCustomModule = async (mod: CustomModule) => {
+    setTriggeringCustomId(mod.id);
+    try {
+      const res = await fetch(`/api/custom-modules/${mod.id}/trigger`, { method: 'POST' });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        showToast('success', json.message || `Sent "${mod.name}".`);
+      } else {
+        showToast('error', json.error || 'Could not send custom module.');
+      }
+    } catch {
+      showToast('error', 'Request failed.');
+    } finally {
+      setTriggeringCustomId(null);
+    }
+  };
+
   const botOnline = Boolean(data?.bot);
   const displayAvatar = !pendingOfflineSync && data?.bot ? data.bot.avatarUrl || '' : profileData.avatarUrl || data?.bot?.avatarUrl || '';
   const displayBanner = !pendingOfflineSync && data?.bot ? data.bot.bannerUrl || '' : profileData.bannerUrl || data?.bot?.bannerUrl || '';
   const displayName = !pendingOfflineSync && data?.bot?.username ? data.bot.username : profileData.username || data?.bot?.username || 'Discord Bot';
   const currentTabLabel = NAV_ITEMS.find((item) => item.id === activeTab)?.label || 'Overview';
-  const keepaliveUrl = data?.appUrl
-    ? `${data.appUrl.replace(/\/$/, '')}/api/keepalive`
-    : 'https://your-host.example/api/keepalive';
 
   const statusTone = botOnline
     ? 'text-[#23a55a]'
@@ -584,17 +674,6 @@ export default function App() {
 
   const activeModuleTitle =
     MODULE_LIST.find((m) => m.key === activeModuleEdit)?.title || 'Module';
-
-  const copyKeepalive = async () => {
-    try {
-      await navigator.clipboard.writeText(keepaliveUrl);
-      setCopiedKeepalive(true);
-      showToast('success', 'Keep-alive URL copied.');
-      setTimeout(() => setCopiedKeepalive(false), 2000);
-    } catch {
-      showToast('error', 'Could not copy URL.');
-    }
-  };
 
   const renderDashboard = () => (
     <div className="space-y-6 pb-20">
@@ -620,7 +699,7 @@ export default function App() {
             title="Change banner"
             className="absolute top-3 right-3 h-8 px-2.5 rounded-lg bg-[#0e0f11]/80 hover:bg-[#16181c] border border-white/15 backdrop-blur-sm text-[#eceef2] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5" />
+            <IconUpload size={14} stroke={1.75} />
             <span>Change banner</span>
           </button>
         </div>
@@ -647,10 +726,10 @@ export default function App() {
                   />
                 </div>
                 <span className="absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <Upload className="w-5 h-5 text-white" />
+                  <IconUpload size={20} stroke={1.75} className="text-white" />
                 </span>
                 <span className="absolute bottom-0.5 right-0.5 w-7 h-7 rounded-full bg-[#23262d] group-hover:bg-[#5865f2] border-2 border-[#16181c] text-[#eceef2] flex items-center justify-center transition-colors">
-                  <Upload className="w-3.5 h-3.5" />
+                  <IconUpload size={14} stroke={1.75} />
                 </span>
               </button>
 
@@ -678,7 +757,7 @@ export default function App() {
                 onClick={openInviteModal}
                 className="h-10 px-4 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Plus className="w-4 h-4" />
+                <IconPlus size={16} stroke={1.75} />
                 Add to Server
               </button>
 
@@ -696,9 +775,9 @@ export default function App() {
                   }`}
                 >
                   {toggling ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
                   ) : (
-                    <Power className="w-4 h-4" />
+                    <IconPower size={16} stroke={1.75} />
                   )}
                   <span>{botOnline ? 'Go offline' : 'Go online'}</span>
                 </button>
@@ -713,7 +792,7 @@ export default function App() {
           {!data?.hasToken && !statusLoading && (
             <div className="mt-5 pt-4 border-t border-[#25282f] flex items-center justify-between gap-4 flex-wrap">
               <div className="flex items-center gap-2.5 text-sm text-[#f0b232]">
-                <AlertCircle className="w-4 h-4 shrink-0" />
+                <IconAlertCircle size={16} stroke={1.75} className="shrink-0" />
                 <span>
                   Set <code className="font-mono text-xs text-[#eceef2]">DISCORD_BOT_TOKEN</code> in
                   Secrets or your environment to bring the bot online.
@@ -725,7 +804,7 @@ export default function App() {
                 className="text-xs font-medium text-[#eceef2] hover:text-white inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
                 Open configuration
-                <ArrowRight className="w-3.5 h-3.5" />
+                <IconArrowRight size={14} stroke={1.75} />
               </button>
             </div>
           )}
@@ -783,7 +862,7 @@ export default function App() {
             {
               id: 'setup' as TabId,
               title: 'Configuration',
-              desc: 'Check required environment variables, intents, and keep-alive URL.',
+              desc: 'Check required environment variables and Discord gateway intents.',
             },
           ].map((item) => (
             <button
@@ -795,7 +874,11 @@ export default function App() {
               <div className="space-y-1.5">
                 <h4 className="text-sm font-semibold text-[#eceef2] flex items-center justify-between gap-2">
                   <span>{item.title}</span>
-                  <ArrowRight className="w-4 h-4 text-[#6d737c] group-hover:text-[#eceef2] group-hover:translate-x-0.5 transition-all" />
+                  <IconArrowRight
+                    size={16}
+                    stroke={1.75}
+                    className="text-[#6d737c] group-hover:text-[#eceef2] group-hover:translate-x-0.5 transition-all"
+                  />
                 </h4>
                 <p className="text-xs text-[#949ba4] leading-relaxed">{item.desc}</p>
               </div>
@@ -821,7 +904,11 @@ export default function App() {
           disabled={!botOnline || isSyncingProfile}
           className="h-9 px-3.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] border border-[#2c303a] text-[#eceef2] text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isSyncingProfile ? 'animate-spin' : ''}`} />
+          <IconRefresh
+            size={14}
+            stroke={1.75}
+            className={isSyncingProfile ? 'animate-spin' : ''}
+          />
           {isSyncingProfile ? 'Syncing...' : 'Sync from Discord'}
         </button>
       </header>
@@ -845,14 +932,18 @@ export default function App() {
               />
             </div>
             <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#23262d] group-hover:bg-[#5865f2] border-2 border-[#16181c] text-[#eceef2] flex items-center justify-center transition-colors">
-              <Upload className="w-3 h-3" />
+              <IconUpload size={12} stroke={1.75} />
             </span>
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-[#eceef2]">Avatar image</p>
             <p className="text-xs text-[#7c838e] mt-0.5">Click to upload or paste URL · 512x512 px</p>
           </div>
-          <Upload className="w-4 h-4 text-[#7c838e] group-hover:text-[#eceef2] shrink-0 transition-colors" />
+          <IconUpload
+            size={16}
+            stroke={1.75}
+            className="text-[#7c838e] group-hover:text-[#eceef2] shrink-0 transition-colors"
+          />
         </button>
 
         <button
@@ -873,14 +964,18 @@ export default function App() {
               />
             </div>
             <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#23262d] group-hover:bg-[#5865f2] border-2 border-[#16181c] text-[#eceef2] flex items-center justify-center transition-colors">
-              <Upload className="w-3 h-3" />
+              <IconUpload size={12} stroke={1.75} />
             </span>
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-[#eceef2]">Banner image</p>
             <p className="text-xs text-[#7c838e] mt-0.5">Click to upload or paste URL · 600x240 px</p>
           </div>
-          <Upload className="w-4 h-4 text-[#7c838e] group-hover:text-[#eceef2] shrink-0 transition-colors" />
+          <IconUpload
+            size={16}
+            stroke={1.75}
+            className="text-[#7c838e] group-hover:text-[#eceef2] shrink-0 transition-colors"
+          />
         </button>
       </div>
 
@@ -953,7 +1048,7 @@ export default function App() {
           <div className="p-5 space-y-1">
             <p className="text-xs text-[#7c838e]">Gateway ping</p>
             <p className="text-2xl font-semibold text-[#eceef2] font-mono tabular-nums">
-              {monitorData?.bot ? `${monitorData.bot.ping} ms` : '—'}
+              {monitorData?.bot && monitorData.bot.ping >= 0 ? `${monitorData.bot.ping} ms` : '—'}
             </p>
           </div>
           <div className="p-5 space-y-1 border-r border-[#25282f] lg:border-r-0">
@@ -969,6 +1064,8 @@ export default function App() {
             </p>
           </div>
         </section>
+
+        <MonitorCharts history={monitorData?.history || []} botOnline={botOnline} />
 
         <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-5">
           <div className="flex items-baseline justify-between gap-4">
@@ -1016,12 +1113,22 @@ export default function App() {
   };
 
   const renderActions = () => (
-    <div className="space-y-6 pb-20">
-      <header className="space-y-1">
-        <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Modules</h2>
-        <p className="text-sm text-[#949ba4]">
-          Configure every automated message, embed color, media asset, and event log.
-        </p>
+    <div className="space-y-8 pb-20">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Modules</h2>
+          <p className="text-sm text-[#949ba4]">
+            Configure built-in automation or create custom modules with triggers, embeds, and buttons.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openCreateCustomModule}
+          className="h-10 px-4 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <IconPlus size={16} stroke={1.75} />
+          Add custom module
+        </button>
       </header>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1041,7 +1148,7 @@ export default function App() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-lg bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4 text-[#c5cad3]" />
+                      <Icon size={18} stroke={1.75} className="text-[#c5cad3]" />
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold text-[#eceef2] truncate">
@@ -1070,7 +1177,7 @@ export default function App() {
                     disabled={!modulesConfig}
                     className="h-8 px-2.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#d5d9e0] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-40 whitespace-nowrap"
                   >
-                    <Pen className="w-3.5 h-3.5" />
+                    <IconPencil size={14} stroke={1.75} />
                     Configure
                   </button>
                 </div>
@@ -1087,9 +1194,9 @@ export default function App() {
                     className="h-9 px-3.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#eceef2] text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {isSending ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
                     ) : (
-                      <Send className="w-3.5 h-3.5" />
+                      <IconSend size={14} stroke={1.75} />
                     )}
                     {isSending ? 'Sending...' : mod.triggerLabel}
                   </button>
@@ -1113,6 +1220,158 @@ export default function App() {
           );
         })}
       </div>
+
+      {/* Custom Modules Section */}
+      <section className="space-y-4 pt-2">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#eceef2]">Custom modules</h3>
+            <p className="text-xs text-[#7c838e] mt-0.5">
+              User-defined commands, keyword auto-responders, join/leave triggers, and embeds.
+            </p>
+          </div>
+          {customModules.length > 0 && (
+            <span className="text-xs font-mono text-[#7c838e] tabular-nums">
+              {customModules.length} total
+            </span>
+          )}
+        </div>
+
+        {customModules.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[#2c303a] bg-[#16181c]/60 p-8 text-center space-y-3">
+            <div className="w-10 h-10 rounded-xl bg-[#111215] border border-[#2c303a] flex items-center justify-center mx-auto">
+              <IconLayersIntersect size={18} stroke={1.75} className="text-[#8b929d]" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-[#eceef2]">No custom modules yet</p>
+              <p className="text-xs text-[#7c838e] max-w-md mx-auto">
+                Create custom chat commands, keyword responders, welcome actions, role buttons, and rich embeds.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openCreateCustomModule}
+              className="h-9 px-3.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#eceef2] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <IconPlus size={14} stroke={1.75} />
+              Create first custom module
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {customModules.map((mod) => {
+              const color = /^#[0-9a-fA-F]{6}$/.test(mod.color) ? mod.color : '#5865F2';
+              const isSending = triggeringCustomId === mod.id;
+              const confirmingDelete = confirmDeleteCustomId === mod.id;
+              const triggerLabelMap: Record<CustomModule['triggerType'], string> = {
+                manual: 'Manual send',
+                command: mod.triggerValue ? `Command ${mod.triggerValue}` : 'Command',
+                keyword: mod.triggerValue ? `Keyword "${mod.triggerValue}"` : 'Keyword',
+                member_join: 'On member join',
+                member_leave: 'On member leave',
+              };
+
+              return (
+                <div
+                  key={mod.id}
+                  className="rounded-2xl bg-[#16181c] border border-[#25282f] p-5 flex flex-col justify-between gap-5"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
+                          <IconLayersIntersect size={18} stroke={1.75} className="text-[#c5cad3]" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-semibold text-[#eceef2] truncate">
+                            {mod.name}
+                          </h4>
+                          <div className="flex items-center gap-1.5 text-xs text-[#7c838e] mt-0.5 font-mono truncate">
+                            <span
+                              className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/15"
+                              style={{ backgroundColor: color }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{triggerLabelMap[mod.triggerType]}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditCustomModule(mod)}
+                          className="h-8 px-2.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#d5d9e0] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <IconPencil size={14} stroke={1.75} />
+                          Edit
+                        </button>
+                        {confirmingDelete ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => deleteCustomModule(mod)}
+                              className="h-8 px-2.5 rounded-lg bg-[#da373c] hover:bg-[#b82c30] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCustomId(null)}
+                              aria-label="Cancel delete"
+                              className="h-8 w-8 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#949ba4] flex items-center justify-center cursor-pointer"
+                            >
+                              <IconX size={14} stroke={1.75} />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteCustomId(mod.id)}
+                            aria-label={`Delete ${mod.name}`}
+                            className="h-8 w-8 rounded-lg bg-[#23262d] hover:bg-[#da373c]/20 text-[#949ba4] hover:text-[#f2787b] flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <IconTrash size={14} stroke={1.75} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-[#949ba4] leading-relaxed">
+                      {mod.summary || mod.description || 'Custom Discord automation module.'}
+                    </p>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#25282f] flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => triggerCustomModule(mod)}
+                      disabled={!botOnline || !mod.channelId || isSending}
+                      title={!mod.channelId ? 'Set an output channel to send manually' : undefined}
+                      className="h-9 px-3.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#eceef2] text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      {isSending ? (
+                        <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
+                      ) : (
+                        <IconSend size={14} stroke={1.75} />
+                      )}
+                      {isSending ? 'Sending...' : 'Send now'}
+                    </button>
+
+                    <span
+                      className={`text-xs font-medium whitespace-nowrap ${
+                        mod.enabled ? 'text-[#23a55a]' : 'text-[#7c838e]'
+                      }`}
+                    >
+                      {mod.enabled ? 'Active' : 'Paused'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 
@@ -1121,7 +1380,7 @@ export default function App() {
       <header className="space-y-1">
         <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Configuration</h2>
         <p className="text-sm text-[#949ba4]">
-          Environment variables, Discord gateway intents, and uptime endpoint.
+          Environment variables and Discord gateway intents.
         </p>
       </header>
 
@@ -1169,7 +1428,7 @@ export default function App() {
       {!botOnline && (
         <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-4">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-[#f0b232] shrink-0 mt-0.5" />
+            <IconAlertCircle size={18} stroke={1.75} className="text-[#f0b232] shrink-0 mt-0.5" />
             <div>
               <h3 className="text-sm font-semibold text-[#eceef2]">
                 Enable Privileged Gateway Intents
@@ -1205,37 +1464,6 @@ export default function App() {
           </ol>
         </section>
       )}
-
-      {/* Keep-alive Endpoint */}
-      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-4">
-        <div>
-          <h3 className="text-sm font-semibold text-[#eceef2]">Keep-alive endpoint</h3>
-          <p className="text-xs text-[#949ba4] mt-0.5">
-            Ping this URL every 5 minutes from your uptime monitor to prevent idle shutdowns.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            readOnly
-            value={keepaliveUrl}
-            className="flex-1 min-w-0 h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-xs font-mono text-[#c5cad3] focus:outline-none truncate"
-          />
-          <button
-            type="button"
-            onClick={copyKeepalive}
-            aria-label="Copy keep-alive URL"
-            className="h-10 w-10 shrink-0 rounded-lg bg-[#23262d] hover:bg-[#2d313a] border border-[#2c303a] text-[#eceef2] flex items-center justify-center transition-colors cursor-pointer"
-          >
-            {copiedKeepalive ? (
-              <Check className="w-4 h-4 text-[#23a55a]" />
-            ) : (
-              <Copy className="w-4 h-4" />
-            )}
-          </button>
-        </div>
-      </section>
     </div>
   );
 
@@ -1257,7 +1485,7 @@ export default function App() {
             aria-label="Close navigation menu"
             className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center text-[#949ba4] hover:text-[#eceef2] hover:bg-[#1f2228] cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <IconX size={18} stroke={1.75} />
           </button>
         </div>
 
@@ -1276,7 +1504,7 @@ export default function App() {
                     : 'text-[#949ba4] hover:text-[#eceef2] hover:bg-[#181a1f]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon size={18} stroke={1.75} className="shrink-0" />
                 {item.label}
               </button>
             );
@@ -1312,7 +1540,7 @@ export default function App() {
               aria-label="Open navigation menu"
               className="md:hidden w-9 h-9 rounded-lg flex items-center justify-center text-[#949ba4] hover:text-[#eceef2] hover:bg-[#1c1f25] cursor-pointer shrink-0"
             >
-              <Menu className="w-5 h-5" />
+              <IconMenu2 size={20} stroke={1.75} />
             </button>
             <h1 className="text-sm font-semibold text-[#eceef2] whitespace-nowrap truncate">
               {currentTabLabel}
@@ -1327,7 +1555,7 @@ export default function App() {
               className="text-xs font-medium text-[#949ba4] hover:text-[#eceef2] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               Open Discord
-              <ExternalLink className="w-3.5 h-3.5" />
+              <IconExternalLink size={14} stroke={1.75} />
             </a>
 
             <div className="w-8 h-8 rounded-full border border-[#2c303a] overflow-hidden bg-[#1c1f25] shrink-0">
@@ -1362,7 +1590,7 @@ export default function App() {
                 onClick={() => setEditForm(profileData)}
                 className="h-9 px-3.5 rounded-lg text-xs font-medium text-[#c5cad3] bg-[#25282f] hover:bg-[#31353f] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <IconRotateClockwise size={14} stroke={1.75} />
                 Reset
               </button>
               <button
@@ -1372,9 +1600,9 @@ export default function App() {
                 className="h-9 px-4 rounded-lg text-xs font-medium text-white bg-[#5865f2] hover:bg-[#4752c4] inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {isSavingProfile ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
                 ) : (
-                  <Save className="w-3.5 h-3.5" />
+                  <IconDeviceFloppy size={14} stroke={1.75} />
                 )}
                 {isSavingProfile ? 'Saving...' : 'Save changes'}
               </button>
@@ -1396,7 +1624,7 @@ export default function App() {
           />
           <div className="relative w-full max-w-sm bg-[#16181c] border border-[#25282f] rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-2.5 text-[#f0b232]">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <IconAlertTriangle size={20} stroke={1.75} className="shrink-0" />
               <h3 className="text-base font-semibold text-[#eceef2]">Discard unsaved changes?</h3>
             </div>
             <p className="text-sm text-[#949ba4] leading-relaxed">
@@ -1466,6 +1694,23 @@ export default function App() {
         onSave={saveModuleChanges}
       />
 
+      {/* Custom Module Builder Modal */}
+      <CustomModuleModal
+        open={customModalOpen}
+        initial={editingCustomModule}
+        botName={displayName}
+        botAvatarUrl={displayAvatar}
+        botBannerUrl={displayBanner}
+        channels={channels}
+        roles={roles}
+        saving={isSavingCustom}
+        onClose={() => {
+          setCustomModalOpen(false);
+          setEditingCustomModule(null);
+        }}
+        onSave={saveCustomModule}
+      />
+
       {/* Invite Bot & Server Manager Modal */}
       <InviteModal
         open={showInviteModal}
@@ -1486,11 +1731,11 @@ export default function App() {
           className="fixed bottom-4 right-4 z-[120] rounded-xl bg-[#1a1d23] border border-[#343942] px-4 py-3 shadow-xl flex items-center gap-2.5 text-sm text-[#eceef2] max-w-sm"
         >
           {toast.kind === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-[#23a55a] shrink-0" />
+            <IconCircleCheck size={16} stroke={1.75} className="text-[#23a55a] shrink-0" />
           ) : toast.kind === 'error' ? (
-            <AlertCircle className="w-4 h-4 text-[#f2787b] shrink-0" />
+            <IconAlertCircle size={16} stroke={1.75} className="text-[#f2787b] shrink-0" />
           ) : (
-            <Check className="w-4 h-4 text-[#8e9aff] shrink-0" />
+            <IconCheck size={16} stroke={2} className="text-[#8e9aff] shrink-0" />
           )}
           <span className="leading-snug break-words">{toast.text}</span>
         </div>

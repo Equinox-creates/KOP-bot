@@ -1,91 +1,46 @@
-import React from 'react';
-import { ExternalLink } from 'lucide-react';
-
-function EquinoxPixelMark() {
-  return (
-    <svg
-      viewBox="0 0 40 40"
-      className="w-6 h-6 text-[#eceef2]"
-      fill="none"
-      aria-hidden="true"
-    >
-      <circle cx="20" cy="20" r="14" stroke="currentColor" strokeWidth="2" opacity="0.35" />
-      <path
-        d="M20 6a14 14 0 0 1 0 28 10 10 0 0 0 0-28Z"
-        fill="currentColor"
-      />
-      <rect x="8" y="18" width="4" height="4" fill="currentColor" opacity="0.85" />
-      <rect x="13" y="18" width="3" height="3" fill="currentColor" opacity="0.55" />
-      <rect x="8" y="13" width="3" height="3" fill="currentColor" opacity="0.45" />
-    </svg>
-  );
-}
-
-function GitHubMark() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="w-6 h-6 text-[#eceef2]"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.27-.01-1.17-.02-2.12-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.03 11.03 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
-    </svg>
-  );
-}
-
-function RenderMark() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="w-6 h-6 text-[#eceef2]"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M18.263.007c-3.121-.147-5.744 2.109-6.192 5.082-.018.138-.045.272-.067.405-.696 3.703-3.936 6.507-7.827 6.507-1.388 0-2.691-.356-3.825-.979a.2024.2024 0 0 0-.302.178V24H12v-8.999c0-1.656 1.338-3 2.987-3h2.988c3.382 0 6.103-2.817 5.97-6.244-.12-3.084-2.61-5.603-5.682-5.75Z" />
-    </svg>
-  );
-}
-
-function CronJobMark() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="w-6 h-6 text-[#eceef2]"
-      fill="none"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="13" r="8" stroke="currentColor" strokeWidth="2" />
-      <path d="M12 9v4l2.8 1.8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M9.5 2.5h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      <path d="M12 2.5V5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      <path d="M18.2 6.8l1.6-1.6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  );
-}
+import React, { useState } from 'react';
+import {
+  IconBrandGithub,
+  IconChevronDown,
+  IconClock,
+  IconCloud,
+  IconExternalLink,
+  IconFileText,
+} from '@tabler/icons-react';
 
 const HOSTING_STACK = [
   {
     name: 'GitHub',
     role: 'Source repository & automatic deploy sync',
     href: 'https://github.com',
-    icon: GitHubMark,
+    icon: IconBrandGithub,
   },
   {
     name: 'Render',
     role: 'Cloud web service hosting & runtime environment',
     href: 'https://render.com',
-    icon: RenderMark,
+    icon: IconCloud,
   },
   {
     name: 'cron-job.org',
     role: 'Scheduled keep-alive pings to /api/keepalive',
     href: 'https://cron-job.org',
-    icon: CronJobMark,
+    icon: IconClock,
   },
 ];
 
+const POLICY_SUMMARY = [
+  { label: 'Development & Technical Support', value: 'EQNS – Equinox Studios' },
+  { label: 'Primary Developer', value: 'Equinox Pixel' },
+  { label: 'Project Owner', value: 'KOP Studio – Kingdom of Powers' },
+  { label: 'Bot Administration', value: 'KOP Team & Reno' },
+  { label: 'Service Cost', value: 'Free of Charge' },
+  { label: 'Primary Purpose', value: 'Discord Server Management, Moderation & Security' },
+];
+
 export function CreditsView() {
+  const [policyOpen, setPolicyOpen] = useState(false);
+
   return (
     <div className="space-y-6 pb-20 max-w-4xl">
       <header className="space-y-1">
@@ -97,16 +52,11 @@ export function CreditsView() {
 
       {/* Developer Credit */}
       <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
-            <EquinoxPixelMark />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs text-[#7c838e]">Developer</p>
-            <h3 className="text-lg font-semibold text-[#eceef2] tracking-tight mt-0.5">
-              Equinox Pixel
-            </h3>
-          </div>
+        <div className="min-w-0">
+          <p className="text-xs text-[#7c838e]">Developer</p>
+          <h3 className="text-lg font-semibold text-[#eceef2] tracking-tight mt-0.5">
+            Equinox Pixel
+          </h3>
         </div>
       </section>
 
@@ -131,19 +81,180 @@ export function CreditsView() {
                 className="group px-6 py-4 flex items-center justify-between gap-4 hover:bg-[#1a1d23] transition-colors"
               >
                 <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
-                    <Icon />
+                  <div className="w-10 h-10 rounded-xl bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
+                    <Icon size={20} stroke={1.75} className="text-[#eceef2]" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#eceef2] truncate">{item.name}</p>
                     <p className="text-xs text-[#7c838e] mt-0.5">{item.role}</p>
                   </div>
                 </div>
-                <ExternalLink className="w-4 h-4 text-[#6d737c] group-hover:text-[#eceef2] transition-colors shrink-0" />
+                <IconExternalLink
+                  size={16}
+                  stroke={1.75}
+                  className="text-[#6d737c] group-hover:text-[#eceef2] transition-colors shrink-0"
+                />
               </a>
             );
           })}
         </div>
+      </section>
+
+      {/* Terms & Policy Dropdown */}
+      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setPolicyOpen((open) => !open)}
+          aria-expanded={policyOpen}
+          className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#1a1d23] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
+              <IconFileText size={18} stroke={1.75} className="text-[#c5cad3]" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-[#eceef2]">Terms &amp; Policy</h3>
+              <p className="text-xs text-[#7c838e] mt-0.5">
+                Bot ownership, development, and hosting statement by Equinox Studio.
+              </p>
+            </div>
+          </div>
+          <IconChevronDown
+            size={18}
+            stroke={1.75}
+            className={`text-[#949ba4] shrink-0 transition-transform duration-200 ${
+              policyOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {policyOpen && (
+          <div className="px-6 pb-6 pt-5 border-t border-[#25282f] space-y-5 text-sm text-[#c5cad3] leading-relaxed">
+            <h4 className="text-base font-semibold text-[#eceef2] tracking-tight">
+              Policy &amp; Service – Bot Ownership, Development &amp; Hosting
+            </h4>
+
+            <div className="space-y-2">
+              <h5 className="text-sm font-semibold text-[#eceef2]">
+                1. Development &amp; Technical Credits
+              </h5>
+              <p>
+                This Discord Bot, along with its Dashboard and associated functionalities, has been
+                designed and developed by <strong className="text-[#eceef2]">EQNS (Equinox Studios)</strong>,
+                with <strong className="text-[#eceef2]">Equinox Pixel</strong> serving as its primary
+                developer.
+              </p>
+              <p>
+                EQNS is responsible for the bot&apos;s development, dashboard, technical
+                implementation, and related functionalities.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h5 className="text-sm font-semibold text-[#eceef2]">
+                2. Ownership &amp; Administration
+              </h5>
+              <p>
+                Although the bot and its Dashboard are developed by the EQNS team,{' '}
+                <strong className="text-[#eceef2]">
+                  the project is not owned by EQNS or Equinox Pixel.
+                </strong>
+              </p>
+              <p>
+                The bot is exclusively owned and administered by{' '}
+                <strong className="text-[#eceef2]">KOP Studio (Kingdom of Powers)</strong> and its
+                designated representatives, including{' '}
+                <strong className="text-[#eceef2]">Reno</strong>.
+              </p>
+              <p>
+                KOP Studio retains ownership and administrative authority over the bot and its
+                intended use within its Discord community.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h5 className="text-sm font-semibold text-[#eceef2]">
+                3. Purpose &amp; Intended Use
+              </h5>
+              <p>
+                This bot has been developed specifically for the{' '}
+                <strong className="text-[#eceef2]">Kingdom of Powers (KOP) Discord Server</strong>.
+              </p>
+              <p>
+                Its primary purpose is to support the server&apos;s management, moderation,
+                administration, and security. Its features are intended to help the KOP team
+                maintain a safer, more organized, and better-managed Discord community.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h5 className="text-sm font-semibold text-[#eceef2]">
+                4. Free Development &amp; Service
+              </h5>
+              <p>
+                The bot and its associated Dashboard have been provided to the{' '}
+                <strong className="text-[#eceef2]">KOP team completely free of charge</strong>.
+              </p>
+              <p>
+                No development or service fee is being charged to KOP Studio for providing this bot.
+              </p>
+              <p>
+                Additionally, the EQNS infrastructure and hosting services used to operate the bot
+                are provided through free, secured services. EQNS supports the project&apos;s
+                technical operation without charging KOP Studio for these services.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h5 className="text-sm font-semibold text-[#eceef2]">
+                5. Hosting &amp; Infrastructure
+              </h5>
+              <p>
+                Although the bot and its Dashboard operate through the infrastructure and services
+                of <strong className="text-[#eceef2]">Equinox Studios</strong>, this does not
+                establish ownership of the bot by EQNS.
+              </p>
+              <p>
+                EQNS acts solely as the development and technical service provider, responsible for
+                the infrastructure supporting the project&apos;s operation.
+              </p>
+              <p>
+                The bot&apos;s ownership and administration remain with KOP Studio and its
+                designated owners.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h5 className="text-sm font-semibold text-[#eceef2]">
+                6. Third-Party Independence
+              </h5>
+              <p>
+                This bot is an independently developed project and is not owned, operated, or
+                managed by any unrelated third-party Discord bot service or platform.
+              </p>
+              <p>
+                Its development, hosting, and administration arrangements are separate from external
+                third-party bot providers.
+              </p>
+            </div>
+
+            <div className="pt-4 border-t border-[#25282f] space-y-2">
+              {POLICY_SUMMARY.map((item) => (
+                <div key={item.label} className="flex flex-col sm:flex-row sm:gap-2 text-xs">
+                  <span className="font-semibold text-[#eceef2] shrink-0">{item.label}:</span>
+                  <span className="text-[#c5cad3]">{item.value}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-2 space-y-1">
+              <p className="text-sm italic text-[#eceef2]">
+                EQNS develops and supports the technology. KOP Studio owns and manages the project.
+              </p>
+              <p className="text-xs text-[#7c838e]">Written by Equinox Studio</p>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

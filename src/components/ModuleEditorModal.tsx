@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Loader2, Save, X } from 'lucide-react';
+import { IconDeviceFloppy, IconLoader2, IconX } from '@tabler/icons-react';
 import { ColorPicker } from './ColorPicker';
 import type { DiscordResource, ModuleConfig, ModuleKey } from '../types';
 
@@ -164,7 +164,7 @@ export function ModuleEditorModal({
             aria-label="Close module editor"
             className="w-9 h-9 rounded-lg flex items-center justify-center text-[#949ba4] hover:text-[#eceef2] hover:bg-[#23262d] transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <IconX size={18} stroke={1.75} />
           </button>
         </div>
 
@@ -547,9 +547,9 @@ export function ModuleEditorModal({
             className="h-9 px-4 rounded-lg text-sm font-medium text-white bg-[#5865f2] hover:bg-[#4752c4] flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
           >
             {saving ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
             ) : (
-              <Save className="w-4 h-4" />
+              <IconDeviceFloppy size={16} stroke={1.75} />
             )}
             {saving ? 'Saving...' : 'Save changes'}
           </button>

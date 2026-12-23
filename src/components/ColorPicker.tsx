@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Pipette } from 'lucide-react';
+import { IconCheck, IconColorPicker } from '@tabler/icons-react';
 
 interface ColorPickerProps {
   value: string;
@@ -121,7 +121,7 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
                   }`}
                   style={{ backgroundColor: hex }}
                 >
-                  {selected && <Check className="w-3.5 h-3.5 text-white drop-shadow" />}
+                  {selected && <IconCheck size={14} stroke={2.25} className="text-white drop-shadow" />}
                 </button>
               );
             })}
@@ -144,7 +144,7 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
               </div>
               <div className="min-w-0">
                 <span className="flex items-center gap-1.5 text-sm font-medium text-[#eceef2] group-hover:text-white transition-colors">
-                  <Pipette className="w-3.5 h-3.5 text-[#949ba4]" />
+                  <IconColorPicker size={14} stroke={1.75} className="text-[#949ba4]" />
                   Custom spectrum
                 </span>
                 <span className="block text-xs text-[#7c838e]">

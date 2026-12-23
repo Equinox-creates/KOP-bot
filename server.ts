@@ -412,6 +412,65 @@ async function startServer() {
 
         message.reply("Hello! Hosted seamlessly via Google AI Studio. Type `@BotName !setup_verify` to setup the verification embed.");
       }
+
+      // --- Custom Modules (Command & Keyword Triggers) ---
+      try {
+        const customMods = getCustomModules();
+        const msgLower = message.content.trim().toLowerCase();
+        for (const mod of customMods) {
+          if (!mod.enabled) continue;
+          if (mod.triggerType !== "command" && mod.triggerType !== "keyword") continue;
+          const needle = (mod.triggerValue || "").trim().toLowerCase();
+          if (!needle) continue;
+          if (mod.watchChannelId && message.channel.id !== mod.watchChannelId) continue;
+
+          const matched =
+            mod.triggerType === "command"
+              ? msgLower === needle || msgLower.startsWith(`${needle} `)
+              : msgLower.includes(needle);
+          if (!matched) continue;
+
+          // Role guard: command requires roleId if set; keyword exempts roleId if set
+          if (mod.roleId && message.member) {
+            const hasRole = message.member.roles.cache.has(mod.roleId);
+            if (mod.triggerType === "command" && !hasRole) continue;
+            if (mod.triggerType === "keyword" && hasRole) continue;
+          }
+
+          if (isCustomModuleOnCooldown(mod)) continue;
+          markCustomModuleCooldown(mod.id);
+
+          const vars = {
+            userId: message.author.id,
+            userTag: message.author.tag,
+            username: message.author.username,
+            serverName: message.guild?.name || "",
+          };
+          const payload = buildCustomModulePayload(mod, client?.user, message.author, vars);
+
+          if (mod.actionType === "delete_trigger") {
+            await message.delete().catch(() => {});
+          }
+          if (mod.actionType === "add_role" && mod.roleId && message.member) {
+            await message.member.roles.add(mod.roleId).catch(() => {});
+          }
+
+          if (mod.actionType === "reply_dm") {
+            await message.author.send(payload).catch(async () => {
+              if (message.channel.isTextBased()) await (message.channel as any).send(payload).catch(() => {});
+            });
+          } else {
+            const targetChannel = mod.channelId
+              ? await message.guild?.channels.fetch(mod.channelId).catch(() => null)
+              : message.channel;
+            if (targetChannel && targetChannel.isTextBased()) {
+              await (targetChannel as any).send(payload).catch(() => {});
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Error running custom message module:", err);
+      }
     });
 
     const LOG_CHANNEL_ID = DEFAULT_LOG_CHANNEL_ID;
@@ -523,6 +582,29 @@ async function startServer() {
         console.error("Error sending welcome message:", err);
       }
 
+      // --- Custom Modules (Member Join) ---
+      try {
+        for (const mod of getCustomModules()) {
+          if (!mod.enabled || mod.triggerType !== "member_join") continue;
+          if (isCustomModuleOnCooldown(mod)) continue;
+          markCustomModuleCooldown(mod.id);
+          if (mod.roleId) {
+            await member.roles.add(mod.roleId).catch(() => {});
+          }
+          const payload = buildCustomModulePayload(mod, client?.user, member.user, vars);
+          if (mod.actionType === "reply_dm") {
+            await member.user.send(payload).catch(() => {});
+          } else if (mod.channelId) {
+            const ch = await member.guild.channels.fetch(mod.channelId).catch(() => null);
+            if (ch && ch.isTextBased()) {
+              await (ch as any).send(payload).catch(() => {});
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Error running custom member_join module:", err);
+      }
+
     });
 
     // Handle Member Leave
@@ -588,6 +670,29 @@ async function startServer() {
         await channel.send(payload);
       } catch (err) {
         console.error("Error handling member leave:", err);
+      }
+
+      // --- Custom Modules (Member Leave) ---
+      try {
+        const leaveVars = {
+          userId: member.id,
+          userTag: member.user.tag,
+          username: member.user.username,
+          serverName: member.guild.name,
+        };
+        for (const mod of getCustomModules()) {
+          if (!mod.enabled || mod.triggerType !== "member_leave") continue;
+          if (!mod.channelId) continue;
+          if (isCustomModuleOnCooldown(mod)) continue;
+          markCustomModuleCooldown(mod.id);
+          const ch = await member.guild.channels.fetch(mod.channelId).catch(() => null);
+          if (ch && ch.isTextBased()) {
+            const payload = buildCustomModulePayload(mod, client?.user, member.user, leaveVars);
+            await (ch as any).send(payload).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.error("Error running custom member_leave module:", err);
       }
     });
 
@@ -866,6 +971,40 @@ async function startServer() {
       }
 
       if (!interaction.isButton()) return;
+
+      // --- Custom Module Interactive Buttons ---
+      if (interaction.customId.startsWith("custom_mod_btn_")) {
+        const modId = interaction.customId.replace("custom_mod_btn_", "");
+        const mod = getCustomModules().find((m) => m.id === modId);
+        if (!mod || !mod.enabled) {
+          return interaction.reply({ content: "This module is no longer active.", ephemeral: true });
+        }
+        let roleNote = "";
+        if (mod.buttonRoleId && interaction.guild && interaction.member) {
+          try {
+            const memberObj = await interaction.guild.members.fetch(interaction.user.id);
+            if (memberObj.roles.cache.has(mod.buttonRoleId)) {
+              await memberObj.roles.remove(mod.buttonRoleId);
+              roleNote = " Role removed.";
+            } else {
+              await memberObj.roles.add(mod.buttonRoleId);
+              roleNote = " Role granted.";
+            }
+          } catch (roleErr: any) {
+            roleNote = ` (Could not update role: ${roleErr.message || "missing permissions"})`;
+          }
+        }
+        const vars = {
+          userId: interaction.user.id,
+          userTag: interaction.user.tag,
+          username: interaction.user.username,
+          serverName: interaction.guild?.name || "",
+        };
+        const replyText = mod.buttonReply
+          ? applyPlaceholders(mod.buttonReply, vars)
+          : (roleNote ? "Updated your role." : "Action completed.");
+        return interaction.reply({ content: `${replyText}${roleNote}`.trim(), ephemeral: true });
+      }
       
       const memberId = interaction.customId.split('_')[1];
       const action = interaction.customId.split('_')[0];
@@ -1304,6 +1443,261 @@ async function startServer() {
     }
   });
 
+  // --- Custom Modules Management ---
+  const customModulesFile = path.join(process.cwd(), "custom_modules.json");
+  const customModuleCooldowns = new Map<string, number>();
+
+  const getCustomModules = (): any[] => {
+    try {
+      if (fs.existsSync(customModulesFile)) {
+        const parsed = JSON.parse(fs.readFileSync(customModulesFile, "utf8"));
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch {}
+    return [];
+  };
+
+  const saveCustomModules = (list: any[]) => {
+    fs.writeFileSync(customModulesFile, JSON.stringify(list, null, 2));
+  };
+
+  const isCustomModuleOnCooldown = (mod: any) => {
+    const cd = Number(mod.cooldownSeconds) || 0;
+    if (cd <= 0) return false;
+    const last = customModuleCooldowns.get(mod.id) || 0;
+    return Date.now() - last < cd * 1000;
+  };
+
+  const markCustomModuleCooldown = (id: string) => {
+    customModuleCooldowns.set(id, Date.now());
+  };
+
+  const sanitizeCustomModule = (raw: any, existingId?: string) => {
+    const allowedTriggers = ["manual", "command", "keyword", "member_join", "member_leave"];
+    const allowedActions = ["send_message", "reply_dm", "add_role", "delete_trigger"];
+    const allowedButtonStyles = ["Primary", "Secondary", "Success", "Danger", "Link"];
+
+    const safeStr = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+    const safeUrlField = (v: unknown) => {
+      const s = typeof v === "string" ? v.trim() : "";
+      if (!s) return "";
+      if (!isSafeUrl(s)) throw new Error("Invalid URL provided in custom module.");
+      return s;
+    };
+
+    const rawFields = Array.isArray(raw?.fields) ? raw.fields.slice(0, 10) : [];
+    const fields = rawFields
+      .map((f: any) => ({
+        name: safeStr(f?.name, 256).trim(),
+        value: safeStr(f?.value, 1024).trim(),
+        inline: Boolean(f?.inline),
+      }))
+      .filter((f: any) => f.name && f.value);
+
+    const id =
+      existingId ||
+      (typeof raw?.id === "string" && /^[a-z0-9_-]{3,48}$/i.test(raw.id)
+        ? raw.id
+        : `cm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+
+    const buttonStyle = allowedButtonStyles.includes(raw?.buttonStyle)
+      ? raw.buttonStyle
+      : "Primary";
+
+    return {
+      id,
+      name: safeStr(raw?.name, 64).trim() || "Custom Module",
+      summary: safeStr(raw?.summary, 180).trim(),
+      enabled: typeof raw?.enabled === "boolean" ? raw.enabled : true,
+      triggerType: allowedTriggers.includes(raw?.triggerType) ? raw.triggerType : "manual",
+      triggerValue: safeStr(raw?.triggerValue, 100).trim(),
+      channelId: safeStr(raw?.channelId, 64).trim(),
+      watchChannelId: safeStr(raw?.watchChannelId, 64).trim(),
+      roleId: safeStr(raw?.roleId, 64).trim(),
+      actionType: allowedActions.includes(raw?.actionType) ? raw.actionType : "send_message",
+      cooldownSeconds: Math.min(3600, Math.max(0, Math.floor(Number(raw?.cooldownSeconds) || 0))),
+      content: safeStr(raw?.content, 2000),
+      authorName: safeStr(raw?.authorName, 256).trim(),
+      authorIconUrl: safeUrlField(raw?.authorIconUrl),
+      title: safeStr(raw?.title, 256),
+      titleUrl: safeUrlField(raw?.titleUrl),
+      description: safeStr(raw?.description, 4000),
+      color: isValidHexColor(raw?.color) ? raw.color : "#5865F2",
+      imageUrl: safeUrlField(raw?.imageUrl),
+      thumbnailUrl: safeUrlField(raw?.thumbnailUrl),
+      footerText: safeStr(raw?.footerText, 256),
+      footerIcon: safeUrlField(raw?.footerIcon),
+      timestamp: Boolean(raw?.timestamp),
+      fields,
+      buttonEnabled: Boolean(raw?.buttonEnabled),
+      buttonLabel: safeStr(raw?.buttonLabel, 80).trim(),
+      buttonStyle,
+      buttonUrl: buttonStyle === "Link" ? safeUrlField(raw?.buttonUrl) : "",
+      buttonReply: safeStr(raw?.buttonReply, 500),
+      buttonRoleId: safeStr(raw?.buttonRoleId, 64).trim(),
+    };
+  };
+
+  const buildCustomModulePayload = (
+    mod: any,
+    botUser: any,
+    targetUser: any,
+    vars: { userId?: string; userTag?: string; username?: string; serverName?: string }
+  ) => {
+    const hasEmbedContent =
+      Boolean(mod.title) ||
+      Boolean(mod.description) ||
+      Boolean(mod.authorName) ||
+      Boolean(mod.imageUrl) ||
+      Boolean(mod.thumbnailUrl) ||
+      Boolean(mod.footerText) ||
+      (Array.isArray(mod.fields) && mod.fields.length > 0);
+
+    const payload: any = {};
+    if (mod.content) {
+      payload.content = applyPlaceholders(mod.content, vars);
+    }
+
+    if (hasEmbedContent) {
+      const embed = new EmbedBuilder().setColor(
+        (isValidHexColor(mod.color) ? mod.color : "#5865F2") as any
+      );
+      if (mod.authorName) {
+        const icon = resolveEmbedMedia(mod.authorIconUrl, botUser, targetUser);
+        embed.setAuthor({
+          name: applyPlaceholders(mod.authorName, vars),
+          iconURL: icon || undefined,
+        });
+      }
+      if (mod.title) embed.setTitle(applyPlaceholders(mod.title, vars));
+      if (mod.titleUrl && /^https?:\/\//i.test(mod.titleUrl)) embed.setURL(mod.titleUrl);
+      if (mod.description) embed.setDescription(applyPlaceholders(mod.description, vars));
+      const img = resolveEmbedMedia(mod.imageUrl, botUser, targetUser);
+      if (img) embed.setImage(img);
+      const thumb = resolveEmbedMedia(mod.thumbnailUrl, botUser, targetUser);
+      if (thumb) embed.setThumbnail(thumb);
+      if (Array.isArray(mod.fields) && mod.fields.length > 0) {
+        embed.addFields(
+          mod.fields.slice(0, 10).map((f: any) => ({
+            name: applyPlaceholders(f.name, vars),
+            value: applyPlaceholders(f.value, vars),
+            inline: Boolean(f.inline),
+          }))
+        );
+      }
+      if (mod.footerText) {
+        const fIcon = resolveEmbedMedia(mod.footerIcon, botUser, targetUser);
+        embed.setFooter({
+          text: applyPlaceholders(mod.footerText, vars),
+          iconURL: fIcon || undefined,
+        });
+      }
+      if (mod.timestamp) embed.setTimestamp();
+      payload.embeds = [embed];
+    }
+
+    if (!payload.content && !payload.embeds) {
+      payload.content = mod.name || "Custom Module";
+    }
+
+    if (mod.buttonEnabled && mod.buttonLabel) {
+      const btn = new ButtonBuilder().setLabel(applyPlaceholders(mod.buttonLabel, vars));
+      if (mod.buttonStyle === "Link" && mod.buttonUrl && /^https?:\/\//i.test(mod.buttonUrl)) {
+        btn.setStyle(ButtonStyle.Link).setURL(mod.buttonUrl);
+      } else {
+        const styleMap: Record<string, ButtonStyle> = {
+          Primary: ButtonStyle.Primary,
+          Secondary: ButtonStyle.Secondary,
+          Success: ButtonStyle.Success,
+          Danger: ButtonStyle.Danger,
+        };
+        btn
+          .setCustomId(`custom_mod_btn_${mod.id}`)
+          .setStyle(styleMap[mod.buttonStyle] || ButtonStyle.Primary);
+      }
+      payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(btn)];
+    }
+
+    return payload;
+  };
+
+  app.get("/api/custom-modules", (_req, res) => {
+    res.json({ success: true, data: getCustomModules() });
+  });
+
+  app.post("/api/custom-modules", express.json(), (req, res) => {
+    try {
+      const list = getCustomModules();
+      const created = sanitizeCustomModule(req.body);
+      list.push(created);
+      saveCustomModules(list);
+      res.json({ success: true, module: created, data: list });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || "Invalid custom module." });
+    }
+  });
+
+  app.put("/api/custom-modules/:id", express.json(), (req, res) => {
+    try {
+      const list = getCustomModules();
+      const idx = list.findIndex((m) => m.id === req.params.id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: "Custom module not found." });
+      }
+      const updated = sanitizeCustomModule(req.body, req.params.id);
+      list[idx] = updated;
+      saveCustomModules(list);
+      res.json({ success: true, module: updated, data: list });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || "Invalid custom module." });
+    }
+  });
+
+  app.delete("/api/custom-modules/:id", (req, res) => {
+    try {
+      const list = getCustomModules();
+      const next = list.filter((m) => m.id !== req.params.id);
+      if (next.length === list.length) {
+        return res.status(404).json({ success: false, error: "Custom module not found." });
+      }
+      saveCustomModules(next);
+      res.json({ success: true, data: next });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: "Failed to delete custom module." });
+    }
+  });
+
+  app.post("/api/custom-modules/:id/trigger", async (req, res) => {
+    if (!client || !client.isReady()) {
+      return res.status(400).json({ success: false, error: "Bot is not online yet." });
+    }
+    try {
+      const mod = getCustomModules().find((m) => m.id === req.params.id);
+      if (!mod) {
+        return res.status(404).json({ success: false, error: "Custom module not found." });
+      }
+      if (!mod.channelId) {
+        return res.status(400).json({ success: false, error: "Set a target channel first." });
+      }
+      const channel = await client.channels.fetch(mod.channelId).catch(() => null);
+      if (!channel || !channel.isTextBased()) {
+        return res.status(400).json({ success: false, error: "Could not find target channel." });
+      }
+      await refreshBotInfo(false);
+      const vars = {
+        userId: client.user?.id || "",
+        userTag: client.user?.tag || "",
+        username: client.user?.username || "",
+        serverName: (channel as any).guild?.name || "",
+      };
+      const payload = buildCustomModulePayload(mod, client.user, client.user, vars);
+      await (channel as any).send(payload);
+      res.json({ success: true, message: `"${mod.name}" sent.` });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || "Failed to send module." });
+    }
+  });
+
   app.get("/api/guilds/resources", async (req, res) => {
     try {
       if (!client || !client.isReady()) {
@@ -1391,8 +1785,34 @@ async function startServer() {
     });
   });
 
+  // Real rolling runtime metrics buffer (up to 60 samples at 5s interval = 5 min history)
+  const MAX_MONITOR_SAMPLES = 60;
+  const monitorHistory: Array<{
+    timestamp: number;
+    rssMb: number;
+    heapUsedMb: number;
+    pingMs: number | null;
+  }> = [];
+
+  const recordMonitorSample = () => {
+    const mem = process.memoryUsage();
+    const rawPing = client && client.isReady() ? client.ws.ping : -1;
+    monitorHistory.push({
+      timestamp: Date.now(),
+      rssMb: Number((mem.rss / 1024 / 1024).toFixed(1)),
+      heapUsedMb: Number((mem.heapUsed / 1024 / 1024).toFixed(1)),
+      pingMs: rawPing >= 0 ? Math.round(rawPing) : null,
+    });
+    if (monitorHistory.length > MAX_MONITOR_SAMPLES) {
+      monitorHistory.shift();
+    }
+  };
+  recordMonitorSample();
+  setInterval(recordMonitorSample, 5000);
+
   app.get("/api/monitor", (req, res) => {
     const memoryUsage = process.memoryUsage();
+    const rawPing = client && client.isReady() ? client.ws.ping : -1;
     res.json({
       success: true,
       uptime: process.uptime(),
@@ -1402,11 +1822,12 @@ async function startServer() {
         heapUsed: memoryUsage.heapUsed,
       },
       bot: client ? {
-        ping: client.ws.ping,
+        ping: rawPing >= 0 ? Math.round(rawPing) : -1,
         guilds: client.guilds.cache.size,
         users: client.users.cache.size,
         channels: client.channels.cache.size
-      } : null
+      } : null,
+      history: monitorHistory,
     });
   });
 
