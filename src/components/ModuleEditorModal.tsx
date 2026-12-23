@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Loader2, Save, X } from 'lucide-react';
 import { ColorPicker } from './ColorPicker';
-import type { ModuleConfig, ModuleKey } from '../types';
+import type { DiscordResource, ModuleConfig, ModuleKey } from '../types';
 
 interface ModuleEditorModalProps {
   moduleKey: ModuleKey | null;
@@ -9,6 +9,8 @@ interface ModuleEditorModalProps {
   botName: string;
   botAvatarUrl: string;
   botBannerUrl: string;
+  channels: DiscordResource[];
+  roles: DiscordResource[];
   form: ModuleConfig | null;
   saving: boolean;
   onChange: (next: ModuleConfig) => void;
@@ -26,12 +28,87 @@ const SUPPORTS_BUTTON: Record<ModuleKey, boolean> = {
   member_left_log: false,
 };
 
+interface ResourceFieldProps {
+  label: string;
+  hint?: string;
+  prefix: '#' | '@';
+  value: string;
+  resources: DiscordResource[];
+  placeholder: string;
+  onChange: (value: string) => void;
+}
+
+function ResourceField({
+  label,
+  hint,
+  prefix,
+  value,
+  resources,
+  placeholder,
+  onChange,
+}: ResourceFieldProps) {
+  const hasMatch = resources.some((r) => r.id === value);
+  const grouped = resources.reduce<Record<string, DiscordResource[]>>((acc, item) => {
+    const key = item.guildName || 'Server';
+    if (!acc[key]) acc[key] = [];
+    acc[key].push(item);
+    return acc;
+  }, {});
+  const guildNames = Object.keys(grouped);
+
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-xs font-medium text-[#c5cad3]">{label}</label>
+      {resources.length > 0 && (
+        <select
+          value={hasMatch ? value : ''}
+          onChange={(e) => {
+            if (e.target.value) onChange(e.target.value);
+          }}
+          className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm text-[#eceef2] focus:outline-none focus:border-[#5865f2] transition-colors cursor-pointer"
+        >
+          <option value="">
+            {hasMatch ? 'Switch selection...' : `Pick a ${prefix === '#' ? 'channel' : 'role'}...`}
+          </option>
+          {guildNames.length === 1
+            ? grouped[guildNames[0]].map((item) => (
+                <option key={item.id} value={item.id}>
+                  {prefix}
+                  {item.name}
+                </option>
+              ))
+            : guildNames.map((guild) => (
+                <optgroup key={guild} label={guild}>
+                  {grouped[guild].map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {prefix}
+                      {item.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+        </select>
+      )}
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm font-mono text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
+      />
+      {hint && <p className="text-[11px] text-[#7c838e] leading-snug">{hint}</p>}
+    </div>
+  );
+}
+
 export function ModuleEditorModal({
   moduleKey,
   moduleTitle,
   botName,
   botAvatarUrl,
   botBannerUrl,
+  channels,
+  roles,
   form,
   saving,
   onChange,
@@ -53,6 +130,7 @@ export function ModuleEditorModal({
     onChange({ ...form, [field]: value });
   };
 
+  const isEnabled = form.enabled !== false;
   const previewColor = /^#[0-9a-fA-F]{6}$/.test(form.color) ? form.color : '#5865F2';
   const resolvedImage =
     form.imageUrl === 'banner' ? botBannerUrl || botAvatarUrl : form.imageUrl;
@@ -77,7 +155,7 @@ export function ModuleEditorModal({
               Configure {moduleTitle}
             </h2>
             <p className="text-xs text-[#7c838e] mt-0.5">
-              Changes apply the next time this module triggers or is sent.
+              Changes take effect immediately after saving.
             </p>
           </div>
           <button
@@ -94,29 +172,144 @@ export function ModuleEditorModal({
         <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] divide-y lg:divide-y-0 lg:divide-x divide-[#25282f]">
           {/* Form Fields */}
           <div className="p-6 space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[#c5cad3]">
-                  Target channel ID
-                </label>
-                <input
-                  type="text"
-                  value={form.channelId || ''}
-                  onChange={(e) => update('channelId', e.target.value)}
-                  placeholder="e.g. 1435153706021683244"
-                  className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm font-mono text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
-                />
+            {/* Enable / Disable Toggle */}
+            <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#25282f]">
+              <div>
+                <p className="text-sm font-medium text-[#eceef2]">Module status</p>
+                <p className="text-xs text-[#7c838e] mt-0.5">
+                  {isEnabled
+                    ? 'Active and listening for Discord events.'
+                    : 'Paused. Automatic triggers are skipped.'}
+                </p>
               </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isEnabled}
+                onClick={() => update('enabled', !isEnabled)}
+                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                  isEnabled ? 'bg-[#23a55a]' : 'bg-[#2c303a]'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
+                    isEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[#c5cad3]">
-                  Embed accent color
-                </label>
-                <ColorPicker
-                  value={form.color || '#5865F2'}
-                  onChange={(hex) => update('color', hex)}
+            {/* Module-specific Channels & Roles */}
+            {moduleKey === 'honeypot' && (
+              <div className="space-y-4 pb-4 border-b border-[#25282f]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <ResourceField
+                    label="Trap channel to watch"
+                    prefix="#"
+                    value={form.watchChannelId || ''}
+                    resources={channels}
+                    placeholder="Channel ID"
+                    hint="Messages here from unverified users are deleted and banned."
+                    onChange={(val) => update('watchChannelId', val)}
+                  />
+                  <ResourceField
+                    label="Ban alert log channel"
+                    prefix="#"
+                    value={form.logChannelId || form.channelId || ''}
+                    resources={channels}
+                    placeholder="Channel ID"
+                    hint="Where honeypot ban alerts are posted."
+                    onChange={(val) => onChange({ ...form, logChannelId: val, channelId: val })}
+                  />
+                </div>
+                <ResourceField
+                  label="Exempt verified role"
+                  prefix="@"
+                  value={form.roleId || ''}
+                  resources={roles}
+                  placeholder="Role ID (leave blank to ban everyone)"
+                  hint="Members with this role will not be banned if they type in the trap channel."
+                  onChange={(val) => update('roleId', val)}
                 />
               </div>
+            )}
+
+            {moduleKey === 'verification' && (
+              <div className="space-y-4 pb-4 border-b border-[#25282f]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <ResourceField
+                    label="Verification wall channel"
+                    prefix="#"
+                    value={form.channelId || ''}
+                    resources={channels}
+                    placeholder="Channel ID"
+                    onChange={(val) => update('channelId', val)}
+                  />
+                  <ResourceField
+                    label="Verification log channel"
+                    prefix="#"
+                    value={form.logChannelId || ''}
+                    resources={channels}
+                    placeholder="Channel ID"
+                    onChange={(val) => update('logChannelId', val)}
+                  />
+                </div>
+                <ResourceField
+                  label="Verified role granted on pass"
+                  prefix="@"
+                  value={form.roleId || ''}
+                  resources={roles}
+                  placeholder="Role ID"
+                  onChange={(val) => update('roleId', val)}
+                />
+              </div>
+            )}
+
+            {moduleKey === 'member_joined_log' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-4 border-b border-[#25282f]">
+                <ResourceField
+                  label="Join & audit log channel"
+                  prefix="#"
+                  value={form.channelId || ''}
+                  resources={channels}
+                  placeholder="Channel ID"
+                  hint="Also receives live server audit logs."
+                  onChange={(val) => update('channelId', val)}
+                />
+                <ResourceField
+                  label="Auto-assign role on join"
+                  prefix="@"
+                  value={form.roleId || ''}
+                  resources={roles}
+                  placeholder="Role ID (leave blank for none)"
+                  onChange={(val) => update('roleId', val)}
+                />
+              </div>
+            )}
+
+            {moduleKey !== 'honeypot' &&
+              moduleKey !== 'verification' &&
+              moduleKey !== 'member_joined_log' && (
+                <div className="pb-4 border-b border-[#25282f]">
+                  <ResourceField
+                    label="Target channel"
+                    prefix="#"
+                    value={form.channelId || ''}
+                    resources={channels}
+                    placeholder="e.g. 1435153706021683244"
+                    onChange={(val) => update('channelId', val)}
+                  />
+                </div>
+              )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[#c5cad3]">
+                Embed accent color
+              </label>
+              <ColorPicker
+                value={form.color || '#5865F2'}
+                onChange={(hex) => update('color', hex)}
+              />
             </div>
 
             <div className="space-y-1.5">

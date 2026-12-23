@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -17,6 +17,7 @@ import {
   Pen,
   Plus,
   Power,
+  RefreshCw,
   RotateCcw,
   Save,
   Send,
@@ -33,6 +34,7 @@ import { InviteModal } from './components/InviteModal';
 import { MediaModal } from './components/MediaModal';
 import { ModuleEditorModal } from './components/ModuleEditorModal';
 import type {
+  DiscordResource,
   GuildSummary,
   ModuleConfig,
   ModuleKey,
@@ -188,7 +190,17 @@ export default function App() {
   const [profileData, setProfileData] = useState<ProfileData>(DEFAULT_PROFILE);
   const [editForm, setEditForm] = useState<ProfileData>(DEFAULT_PROFILE);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isSyncingProfile, setIsSyncingProfile] = useState(false);
   const [isProfileLoaded, setIsProfileLoaded] = useState(false);
+  const [pendingOfflineSync, setPendingOfflineSync] = useState(false);
+  const profileRef = useRef<ProfileData>(DEFAULT_PROFILE);
+  const editFormRef = useRef<ProfileData>(DEFAULT_PROFILE);
+  useEffect(() => {
+    profileRef.current = profileData;
+  }, [profileData]);
+  useEffect(() => {
+    editFormRef.current = editForm;
+  }, [editForm]);
 
   // Modules State
   const [modulesConfig, setModulesConfig] = useState<ModulesMap | null>(null);
@@ -196,6 +208,8 @@ export default function App() {
   const [editModuleForm, setEditModuleForm] = useState<ModuleConfig | null>(null);
   const [isSavingModule, setIsSavingModule] = useState(false);
   const [triggeringKey, setTriggeringKey] = useState<ModuleKey | null>(null);
+  const [channels, setChannels] = useState<DiscordResource[]>([]);
+  const [roles, setRoles] = useState<DiscordResource[]>([]);
 
   // Media Modal & Guards
   const [activeModal, setActiveModal] = useState<'avatar' | 'banner' | null>(null);
@@ -240,6 +254,19 @@ export default function App() {
     }
   }, []);
 
+  const fetchGuildResources = useCallback(async () => {
+    try {
+      const res = await fetch('/api/guilds/resources');
+      const json = await res.json();
+      if (json.success) {
+        setChannels(Array.isArray(json.channels) ? json.channels : []);
+        setRoles(Array.isArray(json.roles) ? json.roles : []);
+      }
+    } catch {
+      // Leave existing options intact
+    }
+  }, []);
+
   useEffect(() => {
     const loadInit = async () => {
       try {
@@ -255,8 +282,12 @@ export default function App() {
             tag: profileJson.data.tag || '',
             avatarUrl: profileJson.data.avatarUrl || '',
             bannerUrl: profileJson.data.bannerUrl || '',
-            description: profileJson.data.description || DEFAULT_PROFILE.description,
+            description:
+              typeof profileJson.data.description === 'string'
+                ? profileJson.data.description
+                : DEFAULT_PROFILE.description,
           };
+          setPendingOfflineSync(Boolean(profileJson.pendingSync));
           setProfileData(merged);
           setEditForm(merged);
         }
@@ -286,29 +317,35 @@ export default function App() {
           setMonitorData(monitorJson);
         }
 
-        if (json.bot) {
-          setProfileData((prev) =>
-            prev.username
-              ? prev
-              : {
-                  ...prev,
-                  username: json.bot?.username || 'Discord Bot',
-                  tag: json.bot?.tag ? `@${json.bot.tag}` : '',
-                  avatarUrl: prev.avatarUrl || json.bot?.avatarUrl || '',
-                  bannerUrl: prev.bannerUrl || json.bot?.bannerUrl || '',
-                }
-          );
-          setEditForm((prev) =>
-            prev.username
-              ? prev
-              : {
-                  ...prev,
-                  username: json.bot?.username || 'Discord Bot',
-                  tag: json.bot?.tag ? `@${json.bot.tag}` : '',
-                  avatarUrl: prev.avatarUrl || json.bot?.avatarUrl || '',
-                  bannerUrl: prev.bannerUrl || json.bot?.bannerUrl || '',
-                }
-          );
+        if (json.bot && !pendingOfflineSync) {
+          const prev = profileRef.current;
+          const currentEdit = editFormRef.current;
+          const next: ProfileData = {
+            username: json.bot.username || prev.username,
+            tag: prev.tag || (json.bot.tag ? `@${json.bot.tag}` : ''),
+            avatarUrl: json.bot.avatarUrl || '',
+            bannerUrl: json.bot.bannerUrl || '',
+            description:
+              json.bot.description !== undefined ? json.bot.description : prev.description,
+          };
+          const changed =
+            next.username !== prev.username ||
+            next.tag !== prev.tag ||
+            next.avatarUrl !== prev.avatarUrl ||
+            next.bannerUrl !== prev.bannerUrl ||
+            next.description !== prev.description;
+          if (changed) {
+            const isClean =
+              currentEdit.username === prev.username &&
+              currentEdit.tag === prev.tag &&
+              currentEdit.avatarUrl === prev.avatarUrl &&
+              currentEdit.bannerUrl === prev.bannerUrl &&
+              currentEdit.description === prev.description;
+            setProfileData(next);
+            if (isClean) {
+              setEditForm(next);
+            }
+          }
         }
       } catch {
         // Silently retry on next interval
@@ -320,7 +357,7 @@ export default function App() {
     fetchStatus();
     const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [pendingOfflineSync]);
 
   useEffect(() => {
     const locked = Boolean(activeModal || showUnsavedDialog || showInviteModal || activeModuleEdit);
@@ -407,8 +444,30 @@ export default function App() {
       });
       const json = await res.json();
       if (res.ok && json.success) {
-        setProfileData(editForm);
-        showToast('success', 'Profile saved.');
+        const nextProfile: ProfileData = {
+          username: json.data?.username ?? editForm.username,
+          tag: json.data?.tag ?? editForm.tag,
+          avatarUrl: json.data?.avatarUrl ?? editForm.avatarUrl,
+          bannerUrl: json.data?.bannerUrl ?? editForm.bannerUrl,
+          description: json.data?.description ?? editForm.description,
+        };
+        setProfileData(nextProfile);
+        setEditForm(nextProfile);
+        setPendingOfflineSync(!json.botOnline);
+        if (json.bot) {
+          setData((prev) => (prev ? { ...prev, bot: json.bot } : prev));
+        }
+        const warnings: string[] = Array.isArray(json.warnings) ? json.warnings : [];
+        const synced: string[] = Array.isArray(json.synced) ? json.synced : [];
+        if (warnings.length > 0) {
+          showToast('error', warnings.join(' | '));
+        } else if (!json.botOnline) {
+          showToast('info', 'Saved locally. Bring bot online and save again to sync to Discord.');
+        } else if (synced.length > 0) {
+          showToast('success', `Synced to Discord: ${synced.join(', ')}.`);
+        } else {
+          showToast('success', 'Already matches Discord.');
+        }
       } else {
         showToast('error', json.error || 'Failed to save profile.');
       }
@@ -419,10 +478,43 @@ export default function App() {
     }
   };
 
+  const syncFromDiscord = async () => {
+    setIsSyncingProfile(true);
+    try {
+      const res = await fetch('/api/profile/sync', { method: 'POST' });
+      const json = await res.json();
+      if (res.ok && json.success && json.data) {
+        const synced: ProfileData = {
+          username: json.data.username || '',
+          tag: json.data.tag || '',
+          avatarUrl: json.data.avatarUrl || '',
+          bannerUrl: json.data.bannerUrl || '',
+          description: json.data.description ?? '',
+        };
+        setProfileData(synced);
+        setEditForm(synced);
+        setPendingOfflineSync(false);
+        if (json.bot) {
+          setData((prev) => (prev ? { ...prev, bot: json.bot } : prev));
+        }
+        showToast('success', 'Pulled latest profile from Discord.');
+      } else {
+        showToast('error', json.error || 'Could not sync from Discord.');
+      }
+    } catch {
+      showToast('error', 'Could not sync from Discord.');
+    } finally {
+      setIsSyncingProfile(false);
+    }
+  };
+
   const openModuleEdit = (key: ModuleKey) => {
     if (!modulesConfig) return;
     setActiveModuleEdit(key);
     setEditModuleForm({ ...modulesConfig[key] });
+    if (data?.bot) {
+      fetchGuildResources();
+    }
   };
 
   const saveModuleChanges = async () => {
@@ -473,9 +565,9 @@ export default function App() {
   };
 
   const botOnline = Boolean(data?.bot);
-  const displayAvatar = profileData.avatarUrl || data?.bot?.avatarUrl || '';
-  const displayBanner = profileData.bannerUrl || data?.bot?.bannerUrl || '';
-  const displayName = profileData.username || data?.bot?.username || 'Discord Bot';
+  const displayAvatar = !pendingOfflineSync && data?.bot ? data.bot.avatarUrl || '' : profileData.avatarUrl || data?.bot?.avatarUrl || '';
+  const displayBanner = !pendingOfflineSync && data?.bot ? data.bot.bannerUrl || '' : profileData.bannerUrl || data?.bot?.bannerUrl || '';
+  const displayName = !pendingOfflineSync && data?.bot?.username ? data.bot.username : profileData.username || data?.bot?.username || 'Discord Bot';
   const currentTabLabel = NAV_ITEMS.find((item) => item.id === activeTab)?.label || 'Overview';
   const keepaliveUrl = data?.appUrl
     ? `${data.appUrl.replace(/\/$/, '')}/api/keepalive`
@@ -683,11 +775,22 @@ export default function App() {
 
   const renderGeneral = () => (
     <div className="space-y-6 pb-28 max-w-4xl">
-      <header className="space-y-1">
-        <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Profile</h2>
-        <p className="text-sm text-[#949ba4]">
-          Update how the bot appears on this dashboard.
-        </p>
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-xl font-semibold text-[#eceef2] tracking-tight">Profile</h2>
+          <p className="text-sm text-[#949ba4]">
+            Two-way synced with your Discord bot and Developer Portal when online.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={syncFromDiscord}
+          disabled={!botOnline || isSyncingProfile}
+          className="h-9 px-3.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] border border-[#2c303a] text-[#eceef2] text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isSyncingProfile ? 'animate-spin' : ''}`} />
+          {isSyncingProfile ? 'Syncing...' : 'Sync from Discord'}
+        </button>
       </header>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -745,7 +848,9 @@ export default function App() {
       <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#c5cad3]">Display name</label>
+            <label className="block text-xs font-medium text-[#c5cad3]">
+              Display name (Discord username)
+            </label>
             <input
               type="text"
               value={editForm.username}
@@ -755,7 +860,9 @@ export default function App() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#c5cad3]">Handle or role label</label>
+            <label className="block text-xs font-medium text-[#c5cad3]">
+              Custom status / role label
+            </label>
             <input
               type="text"
               value={editForm.tag}
@@ -766,7 +873,9 @@ export default function App() {
         </div>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-[#c5cad3]">About description</label>
+          <label className="block text-xs font-medium text-[#c5cad3]">
+            About Me (Discord description)
+          </label>
           <textarea
             rows={4}
             value={editForm.description}
@@ -949,8 +1058,16 @@ export default function App() {
                   <span className="text-xs text-[#7c838e]">{mod.autoLabel}</span>
                 )}
 
-                {mod.triggerEndpoint && !botOnline && (
+                {mod.triggerEndpoint && !botOnline ? (
                   <span className="text-xs text-[#6d737c]">Bot offline</span>
+                ) : (
+                  <span
+                    className={`text-xs font-medium whitespace-nowrap ${
+                      cfg?.enabled === false ? 'text-[#7c838e]' : 'text-[#23a55a]'
+                    }`}
+                  >
+                    {cfg?.enabled === false ? 'Paused' : 'Active'}
+                  </span>
                 )}
               </div>
             </div>
@@ -1297,6 +1414,8 @@ export default function App() {
         botName={displayName}
         botAvatarUrl={displayAvatar}
         botBannerUrl={displayBanner}
+        channels={channels}
+        roles={roles}
         form={editModuleForm}
         saving={isSavingModule}
         onChange={setEditModuleForm}
@@ -1333,7 +1452,7 @@ export default function App() {
           ) : (
             <Check className="w-4 h-4 text-[#8e9aff] shrink-0" />
           )}
-          <span className="truncate">{toast.text}</span>
+          <span className="leading-snug break-words">{toast.text}</span>
         </div>
       )}
     </div>

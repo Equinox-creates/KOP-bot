@@ -1,9 +1,11 @@
 import { Client, Events, EmbedBuilder, AuditLogEvent, ActionRowBuilder, ButtonBuilder, ButtonStyle, TextChannel } from "discord.js";
 
-export function setupAuditLogs(client: Client, logChannelId: string) {
+export function setupAuditLogs(client: Client, logChannelId: string | (() => string)) {
   client.on(Events.GuildAuditLogEntryCreate, async (auditLog, guild) => {
     try {
-      const channel = await guild.channels.fetch(logChannelId).catch(() => null);
+      const targetChannelId = typeof logChannelId === "function" ? logChannelId() : logChannelId;
+      if (!targetChannelId) return;
+      const channel = await guild.channels.fetch(targetChannelId).catch(() => null);
       if (!channel || !channel.isTextBased()) return;
 
       const { action, executorId, targetId, changes, reason, executor, target } = auditLog;

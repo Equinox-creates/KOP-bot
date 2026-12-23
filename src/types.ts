@@ -4,6 +4,8 @@ export interface BotInfo {
   id?: string;
   avatarUrl?: string | null;
   bannerUrl?: string | null;
+  description?: string;
+  syncedAt?: number;
 }
 
 export interface EnvStatus {
@@ -50,7 +52,11 @@ export interface ProfileData {
 }
 
 export interface ModuleConfig {
+  enabled?: boolean;
   channelId: string;
+  watchChannelId?: string;
+  logChannelId?: string;
+  roleId?: string;
   content: string;
   title: string;
   description: string;
@@ -60,6 +66,12 @@ export interface ModuleConfig {
   footerText: string;
   footerIcon: string;
   buttonLabel: string;
+}
+
+export interface DiscordResource {
+  id: string;
+  name: string;
+  guildName: string;
 }
 
 export type ModuleKey =
