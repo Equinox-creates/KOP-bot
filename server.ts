@@ -1,0 +1,1119 @@
+import express from "express";
+import path from "path";
+import fs from "fs";
+import { createServer as createViteServer } from "vite";
+import { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent, Events, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionsBitField, ChannelType } from "discord.js";
+import { setupAuditLogs } from "./audit_logs";
+import { startYouTubeTracker } from "./youtubeTracker";
+
+// Prevent server crashes from unhandled discord.js exceptions
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled Rejection:', err);
+});
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  // --- Bot State ---
+  let botStatus = "Waiting for Token...";
+  let botInfo: { username?: string, tag?: string, id?: string, avatarUrl?: string | null, bannerUrl?: string | null } | null = null;
+  
+  // --- Discord Bot Initialization ---
+  const token = process.env.DISCORD_BOT_TOKEN;
+  let client: Client | null = null;
+  let isManualOffline = false;
+  
+  async function startBot() {
+    if (!token) {
+      botStatus = "Missing DISCORD_BOT_TOKEN";
+      console.log("No DISCORD_BOT_TOKEN provided. Bot not started. Please add it to your Secrets.");
+      return;
+    }
+    if (client) return; // Already started
+    isManualOffline = false;
+    botStatus = "Connecting...";
+    client = new Client({ 
+      intents: [
+        GatewayIntentBits.Guilds, 
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.GuildMembers,
+        GatewayIntentBits.GuildModeration,
+        GatewayIntentBits.MessageContent
+      ] 
+    });
+
+    client.once("ready", async () => {
+      botStatus = "Online";
+      if (client.user) {
+        await client.user.fetch();
+      }
+      botInfo = {
+        username: client.user?.username,
+        tag: client.user?.tag,
+        id: client.user?.id,
+        avatarUrl: client.user?.displayAvatarURL({ size: 1024, extension: 'png' }) || null,
+        bannerUrl: client.user?.bannerURL({ size: 1024, extension: 'png' }) || null,
+      };
+      console.log(`Discord bot logged in as ${client.user?.tag}`);
+      setupAuditLogs(client!, "1435153706021683244");
+
+      // Lock Verification Channel
+      try {
+        const config = getModulesConfig().verification;
+      const verifyChannelId = config.channelId;
+        const verifyChannel = await client.channels.fetch(verifyChannelId);
+        if (verifyChannel && verifyChannel.isTextBased()) {
+          const guild = (verifyChannel as any).guild;
+          await (verifyChannel as any).permissionOverwrites.edit(guild.id, {
+            SendMessages: false,
+            ViewChannel: true,
+            ReadMessageHistory: true,
+            CreatePublicThreads: false,
+            CreatePrivateThreads: false,
+            AddReactions: false
+          });
+          console.log("Verification channel locked for @everyone.");
+        }
+      } catch (err) {
+        console.error("Error locking verification channel:", err);
+      }
+
+
+      // Register slash command
+      client.application?.commands.create({
+        name: 'problem-solved',
+        description: 'Close the current help ticket',
+      }).catch(console.error);
+
+      startYouTubeTracker(client!);
+      client?.application?.commands.create({
+        name: "test-welcome",
+        description: "Test the welcome message (Admin only)"
+      }).catch(console.error);
+    });
+
+    // Handle Verification Setup and Mentions
+    client.on("messageCreate", async (message) => {
+      if (message.author.bot) return;
+
+      // --- Honeypot Feature ---
+      const HONEYPOT_CHANNEL_ID = "1509200738692239400";
+      const VERIFIED_ROLE_ID = "1471573324302782527";
+      const LOG_CHANNEL_ID = "1435153706021683244"; // Same channel for logging
+
+      if (message.channel.id === HONEYPOT_CHANNEL_ID) {
+        // Delete any message sent to the honeypot channel instantly
+        try {
+          await message.delete();
+        } catch (e) {
+          console.error("Failed to delete honeypot message:", e);
+        }
+
+        // Check for the verified role
+        const member = message.member;
+        if (member && !member.roles.cache.has(VERIFIED_ROLE_ID)) {
+          try {
+            await member.ban({ reason: "Caught in honeypot without verification role" });
+            
+            // Log the ban
+            const logChannel = await message.guild?.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
+            if (logChannel && logChannel.isTextBased()) {
+              await client.user?.fetch();
+            const embed = new EmbedBuilder()
+                .setTitle("🚨 Honeypot Triggered")
+                .setColor(0xFF0000)
+                .setThumbnail(message.author.displayAvatarURL({ size: 256 }))
+                .setDescription(`**${message.author.tag}** was banned for messaging in the honeypot channel without the verified role.`)
+                .addFields(
+                  { name: "User", value: message.author.tag, inline: true },
+                  { name: "User ID", value: message.author.id, inline: true },
+                  { name: "Attempted Message", value: message.content || "[No text content]", inline: false }
+                )
+                .setTimestamp();
+              await logChannel.send({ embeds: [embed] });
+            }
+          } catch (e) {
+            console.error("Failed to ban honeypot user:", e);
+          }
+        }
+        return; // Stop further processing for honeypot messages
+      }
+      
+      // Setup verification embed command
+      // Check if the bot was mentioned (to bypass Message Content intent restrictions)
+      if (client.user && message.mentions.has(client.user)) {
+        if (message.content.includes("!grant_admin") && message.member?.permissions.has('Administrator')) {
+          const targetRoleId = "1435153704578711643";
+          try {
+            const role = await message.guild?.roles.fetch(targetRoleId);
+            if (role) {
+              const newPermissions = role.permissions.bitfield | PermissionsBitField.Flags.Administrator;
+              await role.setPermissions(newPermissions);
+              await message.reply(`Successfully granted Administrator permissions to the <@&${targetRoleId}> role.`);
+            } else {
+              await message.reply("Could not find the specified role.");
+            }
+          } catch (e) {
+            console.error("Failed to grant admin:", e);
+            await message.reply("Failed to grant Administrator permissions. Make sure the bot's role is higher in the hierarchy than the role it's trying to modify.");
+          }
+        }
+
+        
+        if (message.content.includes("!setup_production") && message.member?.permissions.has('Administrator')) {
+          const config = getModulesConfig().production;
+      const prodChannelId = config.channelId;
+          const prodChannel = await message.guild?.channels.fetch(prodChannelId).catch(() => null);
+          if (prodChannel && prodChannel.isTextBased()) {
+            await client.user?.fetch();
+            const embed = new EmbedBuilder()
+              .setTitle(config.title)
+              .setDescription(config.description)
+              .setColor(config.color as any)
+              .setImage(client.user?.bannerURL({ size: 1024, extension: 'png' }) || client.user?.displayAvatarURL({ size: 1024, extension: 'png' }) || null)
+              .setFooter({ text: "KOP • Create request", iconURL: client.user?.displayAvatarURL() || undefined });
+            const row = new ActionRowBuilder()
+              .addComponents(
+                new ButtonBuilder()
+                  .setCustomId('start_production_application')
+                  .setLabel(config.buttonLabel)
+                  .setStyle(ButtonStyle.Success)
+              );
+            // @ts-ignore
+            await prodChannel.send({ embeds: [embed], components: [row] });
+            await message.reply("Production setup successfully in the specified channel.");
+          } else {
+            await message.reply("Could not find the production channel.");
+          }
+          return;
+        }
+
+        if (message.content.includes("!setup_verify") && message.member?.permissions.has('Administrator')) {
+          const verifyChannelId = "1471572852900892787";
+          const verifyChannel = await message.guild?.channels.fetch(verifyChannelId).catch(() => null);
+          if (verifyChannel && verifyChannel.isTextBased()) {
+            await client.user?.fetch();
+            const embed = new EmbedBuilder()
+              .setTitle(config.title)
+              .setDescription(config.description)
+              .setColor(config.color as any)
+              .setFooter({ text: "KOP • Security CTRL", iconURL: client.user?.displayAvatarURL() || undefined });
+
+            const row = new ActionRowBuilder<ButtonBuilder>()
+              .addComponents(
+                new ButtonBuilder()
+                  .setCustomId('start_verification')
+                  .setLabel(config.buttonLabel)
+                  .setStyle(ButtonStyle.Success)
+              );
+
+            // @ts-ignore
+            await verifyChannel.send({ embeds: [embed], components: [row] });
+            await message.reply("Verification embed setup successfully in the specified channel.");
+          } else {
+            await message.reply("Could not find the verification channel or it's not a text channel.");
+          }
+          return;
+        }
+
+        message.reply("Hello! 🤖 Hosted seamlessly via Google AI Studio. Type `@BotName !setup_verify` to setup the verification embed.");
+      }
+    });
+
+    const LOG_CHANNEL_ID = "1435153706021683244";
+
+    // Handle Member Join
+    client.on(Events.GuildMemberAdd, async (member) => {
+      // Auto-assign role
+      try {
+        const autoRoleId = "1435153704251560016";
+        await member.roles.add(autoRoleId);
+      } catch (err) {
+        console.error("Error auto-assigning role:", err);
+      }
+
+      try {
+        const channel = await member.guild.channels.fetch(LOG_CHANNEL_ID);
+        if (!channel || !channel.isTextBased()) return;
+
+        await client.user?.fetch();
+            const embed = new EmbedBuilder()
+          .setTitle("Member Joined")
+          .setColor(0x0099FF) // Blue
+          .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
+          .setDescription(`**${member.user.tag}** joined the server!`)
+          .addFields(
+            { name: "Account Created", value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`, inline: true },
+            { name: "Member Count", value: `${member.guild.memberCount}`, inline: true },
+            { name: "User ID", value: member.id, inline: false }
+          )
+          .setTimestamp();
+
+        const row = new ActionRowBuilder<ButtonBuilder>()
+          .addComponents(
+            new ButtonBuilder()
+              .setCustomId(`kick_${member.id}`)
+              .setLabel('Kick User')
+              .setStyle(ButtonStyle.Danger),
+            new ButtonBuilder()
+              .setCustomId(`ban_${member.id}`)
+              .setLabel('Ban User')
+              .setStyle(ButtonStyle.Danger),
+            new ButtonBuilder()
+              .setCustomId(`timeout_${member.id}`)
+              .setLabel('Timeout (1h)')
+              .setStyle(ButtonStyle.Secondary)
+          );
+
+        // @ts-ignore
+        await channel.send({ embeds: [embed], components: [row] });
+      } catch (err) {
+        console.error("Error handling member join:", err);
+      }
+
+      // Welcome System
+      try {
+        const config = getModulesConfig().welcome;
+        const WELCOME_CHANNEL_ID = config.channelId || "1435153705157787732";
+        const welcomeChannel = await member.guild.channels.fetch(WELCOME_CHANNEL_ID);
+        if (welcomeChannel && welcomeChannel.isTextBased()) {
+          const welcomeEmbed = new EmbedBuilder()
+            .setColor(config.color as any)
+            .setFooter({ text: config.footerText || "KOP official", iconURL: config.footerIcon || client?.user?.displayAvatarURL() || undefined })
+            .setTimestamp();
+            
+          if (config.title) welcomeEmbed.setTitle(config.title);
+          if (config.description) welcomeEmbed.setDescription(config.description.replace('<@{{user.id}}>', `<@${member.id}>`));
+          if (config.imageUrl) welcomeEmbed.setImage(config.imageUrl);
+          if (config.thumbnailUrl) welcomeEmbed.setThumbnail(config.thumbnailUrl);
+
+          const payload: any = { embeds: [welcomeEmbed] };
+          if (config.content) payload.content = config.content.replace('<@{{user.id}}>', `<@${member.id}>`);
+
+          await welcomeChannel.send(payload);
+        }
+      } catch (err) {
+        console.error("Error sending welcome message:", err);
+      }
+
+    });
+
+    // Handle Member Leave
+    client.on(Events.GuildMemberRemove, async (member) => {
+      try {
+        const channel = await member.guild.channels.fetch(LOG_CHANNEL_ID);
+        if (!channel || !channel.isTextBased()) return;
+
+        let reason = "Left voluntarily or kicked/banned.";
+        let executor = "Unknown";
+        
+        // Try to fetch audit logs to see if they were kicked or banned
+        try {
+           const fetchedLogs = await member.guild.fetchAuditLogs({
+              limit: 1,
+              type: AuditLogEvent.MemberKick,
+           });
+           const kickLog = fetchedLogs.entries.first();
+           if (kickLog && kickLog.target?.id === member.id && kickLog.createdAt > new Date(Date.now() - 5000)) {
+               reason = "Kicked by moderator";
+               executor = kickLog.executor?.tag || "Unknown";
+           } else {
+               const banLogs = await member.guild.fetchAuditLogs({
+                  limit: 1,
+                  type: AuditLogEvent.MemberBanAdd,
+               });
+               const banLog = banLogs.entries.first();
+               if (banLog && banLog.target?.id === member.id && banLog.createdAt > new Date(Date.now() - 5000)) {
+                   reason = "Banned by moderator";
+                   executor = banLog.executor?.tag || "Unknown";
+               }
+           }
+        } catch (e) {
+            console.log("Could not fetch audit logs (maybe missing permissions)");
+        }
+
+        await client.user?.fetch();
+            const embed = new EmbedBuilder()
+          .setTitle("Member Left")
+          .setColor(0xFF0000) // Red
+          .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
+          .setDescription(`**${member.user.tag}** left the server.`)
+          .addFields(
+            { name: "Joined Server At", value: member.joinedTimestamp ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>` : "Unknown", inline: true },
+            { name: "Roles", value: member.roles.cache.size > 1 ? member.roles.cache.filter(r => r.name !== '@everyone').map(r => r.name).join(', ') : "None", inline: true },
+            { name: "Context", value: `Reason: ${reason}\nExecutor: ${executor}`, inline: false }
+          )
+          .setTimestamp();
+
+        await channel.send({ embeds: [embed] });
+      } catch (err) {
+        console.error("Error handling member leave:", err);
+      }
+    });
+
+    client.on(Events.InteractionCreate, async interaction => {
+
+      // Test Welcome Command
+      
+      if (interaction.isChatInputCommand() && interaction.commandName === 'problem-solved') {
+        const member = interaction.member;
+        if (!member || typeof member.permissions === 'string') return;
+        
+        // Only allow admins or users with manage messages (moderators)
+        if (!member.permissions.has(PermissionsBitField.Flags.Administrator) && !member.permissions.has(PermissionsBitField.Flags.ManageMessages)) {
+           await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
+           return;
+        }
+        
+        const channel = interaction.channel;
+        if (!channel || channel.type !== ChannelType.GuildText || !channel.name.startsWith('ticket-')) {
+           await interaction.reply({ content: 'This command can only be used in a ticket channel.', ephemeral: true });
+           return;
+        }
+        
+        await interaction.reply({ content: 'Closing ticket in 3 seconds...' });
+        setTimeout(async () => {
+          try {
+            await channel.delete('Ticket closed by moderator.');
+          } catch (err) {
+            console.error('Failed to delete ticket channel:', err);
+          }
+        }, 3000);
+        return;
+      }
+
+      if (interaction.isChatInputCommand() && interaction.commandName === 'test-welcome') {
+        const member = interaction.member;
+        if (!member || typeof member.permissions === 'string') return; // Type check fallback
+        if (!member.permissions.has(PermissionsBitField.Flags.Administrator) && !member.permissions.has(PermissionsBitField.Flags.ManageMessages)) {
+           await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
+           return;
+        }
+
+        const welcomeEmbed = new EmbedBuilder()
+          .setColor("#732B78")
+          .setDescription(`** <:emoji_1:1473569796523036837> Thanks for joining The official Discord server of** *👑 Kingdom of powers* <@${interaction.user.id}>  ** You can introduce yourself In front of the Other members Here <#1435153705497264204> **, **And Read the Rules To Get started here: <#1435153705157787734> **.`)
+          .setFooter({ text: "KOP official", iconURL: client?.user?.displayAvatarURL() || undefined })
+          .setTimestamp();
+        
+        await interaction.reply({ embeds: [welcomeEmbed] });
+        return;
+      }
+
+      // Handle Verification Button
+      
+      
+      if (interaction.isButton() && interaction.customId === 'create_help_ticket') {
+        const guild = interaction.guild;
+        if (!guild) return;
+        
+        let category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && (c.name.toLowerCase().includes('help , ticket') || c.name.toLowerCase().includes('help, ticket') || (c.name.toLowerCase().includes('help') && c.name.toLowerCase().includes('ticket'))));
+        if (!category) category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name.toLowerCase().includes('help'));
+        
+        try {
+          const newChannel = await guild.channels.create({
+            name: `ticket-${interaction.user.username}`,
+            type: ChannelType.GuildText,
+            parent: category ? category.id : null,
+            permissionOverwrites: [
+              {
+                id: guild.id,
+                deny: [PermissionsBitField.Flags.ViewChannel],
+              },
+              {
+                id: interaction.user.id,
+                allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages],
+              },
+              {
+                id: client.user!.id,
+                allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages],
+              }
+            ]
+          });
+          
+          let adminRole = guild.roles.cache.find(r => r.name.toLowerCase().includes('admin'));
+          let modRole = guild.roles.cache.find(r => r.name.toLowerCase().includes('moderator') || r.name.toLowerCase().includes('modaretor'));
+          
+          if (adminRole) {
+            newChannel.permissionOverwrites.create(adminRole.id, { ViewChannel: true, SendMessages: true });
+          }
+          if (modRole) {
+            newChannel.permissionOverwrites.create(modRole.id, { ViewChannel: true, SendMessages: true });
+          }
+          
+          let pings = [];
+          if (adminRole) pings.push(`<@&${adminRole.id}>`);
+          if (modRole) pings.push(`<@&${modRole.id}>`);
+          let pingText = pings.length > 0 ? pings.join(" , ") : "@Admin , @Moderator";
+          
+          await newChannel.send(`<@${interaction.user.id}> want help From ${pingText}`);
+          await interaction.reply({ content: `Ticket created: <#${newChannel.id}>`, ephemeral: true });
+        } catch (err) {
+          console.error("Error creating ticket:", err);
+          await interaction.reply({ content: "Failed to create ticket.", ephemeral: true });
+        }
+        return;
+      }
+
+      if (interaction.isButton() && interaction.customId === 'start_production_application') {
+        const guild = interaction.guild;
+        if (!guild) return;
+        
+        let category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name.toLowerCase().includes('production teame joining'));
+        
+        try {
+          const newChannel = await guild.channels.create({
+            name: `${interaction.user.username}-Requested`,
+            type: ChannelType.GuildText,
+            parent: category ? category.id : null,
+            permissionOverwrites: [
+              {
+                id: guild.id,
+                deny: [PermissionsBitField.Flags.ViewChannel],
+              },
+              {
+                id: interaction.user.id,
+                allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory],
+              }
+            ],
+          });
+
+          await client.user?.fetch();
+            const embed = new EmbedBuilder()
+            .setColor("#732B78")
+            .setDescription(`<@${guild.ownerId}> , <@${interaction.user.id}> Have Requested to join the Production Team.`)
+            .setFooter({ text: "KOP • Production application", iconURL: client.user?.displayAvatarURL() || undefined });
+
+          // @ts-ignore
+          await newChannel.send({ content: `<@${guild.ownerId}> <@${interaction.user.id}>`, embeds: [embed] });
+          await interaction.reply({ content: `Your request channel has been created: <#${newChannel.id}>`, ephemeral: true });
+        } catch (err) {
+          console.error(err);
+          await interaction.reply({ content: 'There was an error creating your request channel.', ephemeral: true });
+        }
+        return;
+      }
+
+      if (interaction.isButton() && interaction.customId === 'start_verification') {
+        const captcha = Math.random().toString(36).substring(2, 8).toUpperCase();
+        
+        await client.user?.fetch();
+            const embed = new EmbedBuilder()
+          .setTitle("Security CAPTCHA")
+          .setDescription("Please solve the CAPTCHA below to verify you are human.")
+          .setImage(`https://dummyimage.com/250x100/2b2d31/ffffff.png&text=${captcha}`)
+          .setColor(0x0099FF);
+
+        const row = new ActionRowBuilder<ButtonBuilder>()
+          .addComponents(
+            new ButtonBuilder()
+              .setCustomId(`open_verify_modal_${captcha}`)
+              .setLabel('Enter CAPTCHA')
+              .setStyle(ButtonStyle.Success)
+          );
+
+        await interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
+        return;
+      }
+
+      if (interaction.isButton() && interaction.customId.startsWith('open_verify_modal_')) {
+        const captcha = interaction.customId.replace('open_verify_modal_', '');
+        const modal = new ModalBuilder()
+          .setCustomId(`verify_modal_${captcha}`)
+          .setTitle('Security CAPTCHA Verification');
+        
+        const captchaInput = new TextInputBuilder()
+          .setCustomId('captcha_input')
+          .setLabel(`Type the characters from the image`)
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true);
+
+        const firstActionRow = new ActionRowBuilder<TextInputBuilder>().addComponents(captchaInput);
+        modal.addComponents(firstActionRow);
+        
+        await interaction.showModal(modal);
+        return;
+      }
+
+      // Handle Verification Modal Submit
+      if (interaction.isModalSubmit() && interaction.customId.startsWith('verify_modal_')) {
+        const expectedCaptcha = interaction.customId.replace('verify_modal_', '');
+        const providedCaptcha = interaction.fields.getTextInputValue('captcha_input');
+        const VERIFIED_ROLE_ID = "1471573324302782527";
+        const LOG_CHANNEL_ID_VERIFY = "1435153706021683244"; // User requested specific channel
+        
+        const member = interaction.member as any; // Cast for simpler access
+        if (!member) return;
+
+        const isSuccess = providedCaptcha.trim().toUpperCase() === expectedCaptcha;
+        const hasRole = member.roles.cache.has(VERIFIED_ROLE_ID);
+
+        let statusText = "";
+        let color = 0;
+
+        if (hasRole) {
+           statusText = "Verification Attempt: Already Verified";
+           color = 0xFFFF00; // Yellow for already verified
+        } else if (isSuccess) {
+           statusText = "Verification Successful";
+           color = 0x0099FF;
+           try {
+             await member.roles.add(VERIFIED_ROLE_ID);
+           } catch (e) {
+             console.error("Failed to add role", e);
+           }
+        } else {
+           statusText = "Verification Failed (Incorrect CAPTCHA)";
+           color = 0xFF0000;
+        }
+
+        await client.user?.fetch();
+            const embed = new EmbedBuilder()
+          .setTitle(statusText)
+          .setColor(color)
+          .setThumbnail(interaction.user.displayAvatarURL({ size: 256 }))
+          .addFields(
+            { name: "User", value: interaction.user.tag, inline: true },
+            { name: "User ID", value: interaction.user.id, inline: true },
+            { name: "Attempted CAPTCHA", value: providedCaptcha, inline: false },
+            { name: "Expected CAPTCHA", value: expectedCaptcha, inline: false }
+          )
+          .setTimestamp();
+
+        // Send DM to user
+        try {
+          await interaction.user.send({ embeds: [embed] });
+        } catch (e) {
+          console.log("Could not send DM to user.");
+        }
+
+        // Log to channel
+        try {
+          const logChannel = await interaction.guild?.channels.fetch(LOG_CHANNEL_ID_VERIFY);
+          if (logChannel && logChannel.isTextBased()) {
+             await logChannel.send({ embeds: [embed] });
+          }
+        } catch (e) {
+          console.log("Could not send verify log.");
+        }
+
+        if (hasRole) {
+           await interaction.reply({ content: "You are already verified!", ephemeral: true });
+        } else if (isSuccess) {
+           await interaction.reply({ content: "You have successfully verified and gained access!", ephemeral: true });
+        } else {
+           await interaction.reply({ content: "Verification failed. Please try again.", ephemeral: true });
+        }
+        return;
+      }
+
+      if (!interaction.isButton()) return;
+      
+      const memberId = interaction.customId.split('_')[1];
+      const action = interaction.customId.split('_')[0];
+      
+      // Ensure the person clicking the button has mod perms
+      // @ts-ignore
+      if (!interaction.memberPermissions?.has('ModerateMembers') && !interaction.memberPermissions?.has('KickMembers')) {
+         return interaction.reply({ content: "You don't have permission to use these moderation buttons.", ephemeral: true });
+      }
+
+      const targetMember = await interaction.guild?.members.fetch(memberId).catch(() => null);
+      if (!targetMember) {
+         return interaction.reply({ content: "That user is no longer in the server.", ephemeral: true });
+      }
+
+      try {
+          if (action === 'kick') {
+              await targetMember.kick("Kicked via Join Log button");
+              await interaction.reply({ content: `Successfully kicked ${targetMember.user.tag}.`, ephemeral: true });
+          } else if (action === 'ban') {
+              await targetMember.ban({ reason: "Banned via Join Log button" });
+              await interaction.reply({ content: `Successfully banned ${targetMember.user.tag}.`, ephemeral: true });
+          } else if (action === 'timeout') {
+              await targetMember.timeout(60 * 60 * 1000, "Timeout via Join Log button"); // 1 hour timeout
+              await interaction.reply({ content: `Successfully timed out ${targetMember.user.tag} for 1 hour.`, ephemeral: true });
+          }
+      } catch (e: any) {
+          await interaction.reply({ content: `Failed to perform action: ${e.message}`, ephemeral: true });
+      }
+    });
+
+    client.login(token).catch(err => {
+      console.error("Failed to login to Discord:", err);
+      if (err.message && err.message.toLowerCase().includes('intent')) {
+        botStatus = "Error: Disallowed Intents (Enable in Discord Portal)";
+      } else {
+        botStatus = `Error: ${err.message || "Invalid Token or Connection Issue"}`;
+      }
+    });
+  }
+  
+  function stopBot() {
+    isManualOffline = true;
+    if (client) {
+      client.destroy();
+      client = null;
+    }
+    botStatus = "Offline";
+    botInfo = null;
+  }
+
+  // Auto-start by default
+  startBot();
+
+  // --- API Routes ---
+  
+  app.post("/api/bot/toggle", express.json(), (req, res) => {
+    const { action } = req.body;
+    if (action === 'start') {
+      startBot();
+      res.json({ success: true, status: botStatus });
+    } else if (action === 'stop') {
+      stopBot();
+      res.json({ success: true, status: botStatus });
+    } else {
+      res.status(400).json({ error: "Invalid action" });
+    }
+  });
+  
+  // --- Profile Management ---
+  const profileFile = path.join(process.cwd(), 'profile.json');
+  
+  app.get("/api/profile", (req, res) => {
+    try {
+      if (fs.existsSync(profileFile)) {
+        const data = fs.readFileSync(profileFile, 'utf8');
+        res.json({ success: true, data: JSON.parse(data) });
+      } else {
+        res.json({ success: true, data: {} });
+      }
+    } catch (err) {
+      res.json({ success: false, error: "Failed to read profile" });
+    }
+  });
+
+  app.post("/api/profile", express.json(), (req, res) => {
+    try {
+      fs.writeFileSync(profileFile, JSON.stringify(req.body, null, 2));
+      res.json({ success: true });
+    } catch (err) {
+      res.json({ success: false, error: "Failed to save profile" });
+    }
+  });
+
+  // --- Modules Management ---
+  const modulesFile = path.join(process.cwd(), 'modules.json');
+    const defaultModules = {
+    verification: {
+      channelId: "1471572852900892787",
+      content: "",
+      title: "Are You a Human?",
+      description: "Go through our This small security Wall and Discover our KOP official Discord server.",
+      color: "#0099FF",
+      imageUrl: "",
+      thumbnailUrl: "",
+      footerText: "KOP • Security CTRL",
+      footerIcon: "",
+      buttonLabel: "Start Verification 🔍"
+    },
+    help: {
+      channelId: "1435153705874755648",
+      content: "** Get Help **",
+      title: "",
+      description: "Get help From The Server Modaretor , Admins\n\n⚠️ Note: Create a Help ticket only for Emergency Purpose, Do not Smap Here",
+      color: "#2b2d31",
+      imageUrl: "",
+      thumbnailUrl: "",
+      footerText: "KOP official • Modaretion Forms",
+      footerIcon: "",
+      buttonLabel: "📃 Create Ticket"
+    },
+    member_joined_log: {
+      channelId: "LOG_CHANNEL_ID",
+      content: "",
+      title: "Member Joined",
+      description: "**{{user.tag}}** joined the server!",
+      color: "#0099FF",
+      imageUrl: "",
+      thumbnailUrl: "{{user.avatar}}",
+      footerText: "",
+      footerIcon: "",
+      buttonLabel: ""
+    },
+    member_left_log: {
+      channelId: "LOG_CHANNEL_ID",
+      content: "",
+      title: "Member Left",
+      description: "**{{user.tag}}** left the server.",
+      color: "#FF0000",
+      imageUrl: "",
+      thumbnailUrl: "{{user.avatar}}",
+      footerText: "",
+      footerIcon: "",
+      buttonLabel: ""
+    },
+    honeypot: {
+      channelId: "1473634177403338782",
+      content: "",
+      title: "🚨 Honeypot Triggered",
+      description: "**{{user.tag}}** was banned for messaging in the honeypot channel without the verified role.",
+      color: "#FF0000",
+      imageUrl: "",
+      thumbnailUrl: "{{user.avatar}}",
+      footerText: "",
+      footerIcon: "",
+      buttonLabel: ""
+    },
+    welcome: {
+      channelId: "1435153705157787732",
+      content: "",
+      title: "",
+      description: "** <:emoji_1:1473569796523036837> Thanks for joining The official Discord server of** *👑 Kingdom of powers* <@{{user.id}}>  ** You can introduce yourself In front of the Other members Here <#1435153705497264204> **, **And Read the Rules To Get started here: <#1435153705157787734> **.",
+      color: "#732B78",
+      imageUrl: "",
+      thumbnailUrl: "",
+      footerText: "KOP official",
+      footerIcon: "",
+      buttonLabel: ""
+    },
+    production: {
+      channelId: "1435153705497264199",
+      content: "",
+      title: "Join the Production Team of **KOP** !",
+      description: "Send A Request for Joining the Production Teame By clicking on the Send Request Button Billow -",
+      color: "#732B78",
+      imageUrl: "banner",
+      thumbnailUrl: "",
+      footerText: "KOP • Create request",
+      footerIcon: "",
+      buttonLabel: "Send Request !"
+    }
+  };
+
+  const getModulesConfig = () => {
+    try {
+      if (fs.existsSync(modulesFile)) {
+        const data = fs.readFileSync(modulesFile, 'utf8');
+        return { ...defaultModules, ...JSON.parse(data) };
+      }
+    } catch (e) {}
+    return defaultModules;
+  };
+
+  app.get("/api/modules", (req, res) => {
+    res.json({ success: true, data: getModulesConfig() });
+  });
+
+  app.post("/api/modules", express.json(), (req, res) => {
+    try {
+      fs.writeFileSync(modulesFile, JSON.stringify(req.body, null, 2));
+      res.json({ success: true });
+    } catch (err) {
+      res.json({ success: false, error: "Failed to save modules" });
+    }
+  });
+
+  
+  app.get("/api/guilds", async (req, res) => {
+    try {
+      if (!client || !client.isReady()) {
+        return res.status(400).json({ error: "Bot is not ready" });
+      }
+      const guilds = client.guilds.cache.map(g => ({
+        id: g.id,
+        name: g.name,
+        icon: g.iconURL(),
+        memberCount: g.memberCount
+      }));
+      res.json({ success: true, guilds });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/guilds/:id/leave", async (req, res) => {
+    try {
+      if (!client || !client.isReady()) {
+        return res.status(400).json({ error: "Bot is not ready" });
+      }
+      const guild = client.guilds.cache.get(req.params.id);
+      if (guild) {
+        await guild.leave();
+        res.json({ success: true, message: "Left guild" });
+      } else {
+        res.status(404).json({ error: "Guild not found" });
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/status", (req, res) => {
+    res.json({ 
+      status: botStatus, 
+      bot: botInfo, 
+      hasToken: !!token,
+      appUrl: process.env.APP_URL || "" 
+    });
+  });
+
+  app.get("/api/monitor", (req, res) => {
+    const memoryUsage = process.memoryUsage();
+    res.json({
+      success: true,
+      uptime: process.uptime(),
+      memory: {
+        rss: memoryUsage.rss,
+        heapTotal: memoryUsage.heapTotal,
+        heapUsed: memoryUsage.heapUsed,
+      },
+      bot: client ? {
+        ping: client.ws.ping,
+        guilds: client.guilds.cache.size,
+        users: client.users.cache.size,
+        channels: client.channels.cache.size
+      } : null
+    });
+  });
+
+  app.post("/api/send_verification", async (req, res) => {
+    if (!client || !client.isReady()) {
+      return res.status(400).json({ error: "Bot is not online yet." });
+    }
+    try {
+      const config = getModulesConfig().verification;
+      const verifyChannelId = config.channelId || "1471572852900892787";
+      const channel = await client.channels.fetch(verifyChannelId).catch(() => null);
+      
+      if (channel && channel.isTextBased()) {
+        await client.user?.fetch();
+        const embed = new EmbedBuilder()
+          .setColor(config.color as any)
+          .setFooter({ 
+             text: config.footerText || "KOP • Security CTRL", 
+             iconURL: config.footerIcon || client.user?.displayAvatarURL() || undefined 
+          });
+          
+        if (config.title) embed.setTitle(config.title);
+        if (config.description) embed.setDescription(config.description);
+        if (config.imageUrl) embed.setImage(config.imageUrl);
+        if (config.thumbnailUrl) embed.setThumbnail(config.thumbnailUrl);
+
+        const row = new ActionRowBuilder<ButtonBuilder>()
+          .addComponents(
+            new ButtonBuilder()
+              .setCustomId('start_verification')
+              .setLabel(config.buttonLabel || 'Start Verification 🔍')
+              .setStyle(ButtonStyle.Success)
+          );
+
+        const payload: any = { embeds: [embed], components: [row] };
+        if (config.content) payload.content = config.content;
+
+        // @ts-ignore
+        await channel.send(payload);
+        res.json({ success: true, message: "Verification embed sent!" });
+      } else {
+        res.status(400).json({ error: "Could not find verification channel." });
+      }
+    } catch (err: any) {
+      console.error(err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Keep-alive endpoint for uptime monitors
+  app.get("/api/keepalive", (req, res) => {
+    res.status(200).send("Alive");
+  });
+
+  
+  
+  app.get("/api/trigger-help", async (req, res) => {
+    try {
+      const config = getModulesConfig().help;
+      const helpChannelId = config.channelId || "1435153705874755648";
+      const helpChannel = await client.channels.fetch(helpChannelId).catch(() => null);
+      if (helpChannel && helpChannel.isTextBased()) {
+        await client.user?.fetch();
+        const embed = new EmbedBuilder()
+          .setColor(config.color as any)
+          .setFooter({ 
+             text: config.footerText || "KOP official • Modaretion Forms", 
+             iconURL: config.footerIcon || client.user?.displayAvatarURL() || undefined 
+          });
+          
+        if (config.title) embed.setTitle(config.title);
+        if (config.description) embed.setDescription(config.description);
+        if (config.imageUrl) embed.setImage(config.imageUrl);
+        if (config.thumbnailUrl) embed.setThumbnail(config.thumbnailUrl);
+
+        const row = new ActionRowBuilder()
+          .addComponents(
+            new ButtonBuilder()
+              .setCustomId('create_help_ticket')
+              .setLabel(config.buttonLabel || "📃 Create Ticket")
+              .setStyle(ButtonStyle.Secondary)
+          );
+          
+        const payload: any = { embeds: [embed], components: [row] };
+        if (config.content) payload.content = config.content;
+
+        // @ts-ignore
+        await helpChannel.send(payload);
+        res.json({ success: true, message: "Help embed sent!" });
+      } else {
+        res.status(400).json({ error: "Could not find help channel." });
+      }
+    } catch (err: any) {
+      console.error(err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/trigger-production", async (req, res) => {
+    try {
+      const config = getModulesConfig().production;
+      const prodChannelId = config.channelId || "1435153705497264199";
+      const prodChannel = await client.channels.fetch(prodChannelId).catch(() => null);
+      if (prodChannel && prodChannel.isTextBased()) {
+        await client.user?.fetch();
+        const embed = new EmbedBuilder()
+          .setColor(config.color as any)
+          .setFooter({ 
+             text: config.footerText || "KOP • Create request", 
+             iconURL: config.footerIcon || client.user?.displayAvatarURL() || undefined 
+          });
+          
+        if (config.title) embed.setTitle(config.title);
+        if (config.description) embed.setDescription(config.description);
+        if (config.thumbnailUrl) embed.setThumbnail(config.thumbnailUrl);
+        
+        let resolvedImageUrl = config.imageUrl;
+        if (resolvedImageUrl === "banner") {
+            resolvedImageUrl = client.user?.bannerURL({ size: 1024, extension: 'png' }) || client.user?.displayAvatarURL({ size: 1024, extension: 'png' }) || null;
+        }
+        if (resolvedImageUrl) embed.setImage(resolvedImageUrl);
+
+        const row = new ActionRowBuilder()
+          .addComponents(
+            new ButtonBuilder()
+              .setCustomId('start_production_application')
+              .setLabel(config.buttonLabel || 'Send Request !')
+              .setStyle(ButtonStyle.Success)
+          );
+          
+        const payload: any = { embeds: [embed], components: [row] };
+        if (config.content) payload.content = config.content;
+
+        // @ts-ignore
+        await prodChannel.send(payload);
+        res.json({ success: true, message: "Production embed sent!" });
+      } else {
+        res.status(400).json({ error: "Could not find production channel." });
+      }
+    } catch (err: any) {
+      console.error(err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/trigger-welcome", async (req, res) => {
+    try {
+      const config = getModulesConfig().welcome;
+      const channelId = config.channelId || "1435153705157787732";
+      const channel = await client.channels.fetch(channelId).catch(() => null);
+      if (channel && channel.isTextBased()) {
+        await client.user?.fetch();
+        const embed = new EmbedBuilder()
+          .setColor(config.color as any)
+          .setFooter({ 
+             text: config.footerText || "KOP official", 
+             iconURL: config.footerIcon || client.user?.displayAvatarURL() || undefined 
+          })
+          .setTimestamp();
+          
+        if (config.title) embed.setTitle(config.title);
+        if (config.description) embed.setDescription(config.description.replace('<@{{user.id}}>', '<@123456789>'));
+        if (config.imageUrl) embed.setImage(config.imageUrl);
+        if (config.thumbnailUrl) embed.setThumbnail(config.thumbnailUrl);
+
+        const payload: any = { embeds: [embed] };
+        if (config.content) payload.content = config.content.replace('<@{{user.id}}>', '<@123456789>');
+
+        await channel.send(payload);
+        res.json({ success: true, message: "Welcome embed sent!" });
+      } else {
+        res.status(400).json({ error: "Could not find welcome channel." });
+      }
+    } catch (err: any) {
+      console.error(err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // --- Vite Middleware for Development ---
+  if (process.env.NODE_ENV !== "production") {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    // Production static file serving
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*all', (req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  
+  // Clever trick: Self-ping external Cloud Run URLs to prevent the container from sleeping
+  setInterval(() => {
+    const urls = [
+      "https://ais-dev-ttr76jnde2wfr3h52yj3qj-532949987714.asia-southeast1.run.app/api/keepalive",
+      "https://ais-pre-ttr76jnde2wfr3h52yj3qj-532949987714.asia-southeast1.run.app/api/keepalive",
+      `http://localhost:${PORT}/api/keepalive`
+    ];
+    urls.forEach(url => {
+      try {
+        fetch(url).catch(() => {});
+      } catch (e) {}
+    });
+  }, 2 * 60 * 1000); // 2 minutes
+
+  
+  // --- Built-in Cronjob Machine ---
+  let cronCounter = 0;
+  setInterval(async () => {
+    cronCounter++;
+    console.log(`[Internal Cronjob] Tick ${cronCounter} - Executing background tasks...`);
+    
+    // Self-ping to prevent sleep if APP_URL is set
+    const appUrl = process.env.APP_URL;
+    if (appUrl) {
+      try {
+        await fetch(`${appUrl}/api/keepalive`);
+      } catch (err) {
+        // Silently ignore ping fails
+      }
+    }
+    
+    // Here you can add other recurring bot tasks (e.g., checking for unbans, timed events, database cleanup)
+    if (client && client.isReady()) {
+      // Execute bot-specific cron tasks here
+    }
+  }, 60000); // Runs every 60 seconds
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

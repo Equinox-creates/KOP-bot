@@ -1,0 +1,6 @@
+{
+  "name": "Discord Bot",
+  "description": "A self-hosted Discord bot running on Google Cloud Run via AI Studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
