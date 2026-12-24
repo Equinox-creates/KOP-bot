@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { IconDeviceFloppy, IconLoader2, IconPlus, IconTrash, IconX } from '@tabler/icons-react';
 import { ColorPicker } from './ColorPicker';
+import { UiCheckbox, UiNumberInput, UiSelect } from './FormControls';
 import type {
   CustomEmbedField,
   CustomModule,
@@ -103,10 +104,10 @@ function ResourcePicker({
     <div className="space-y-1.5">
       <label className="block text-xs font-medium text-[#c5cad3]">{label}</label>
       {resources.length > 0 && (
-        <select
+        <UiSelect
           value={hasMatch ? value : ''}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full h-9 bg-[#111215] border border-[#2c303a] rounded-lg px-2.5 text-xs text-[#eceef2] focus:outline-none focus:border-[#5865f2] transition-colors cursor-pointer"
+          className="h-9 text-xs"
         >
           <option value="">
             {prefix === '#' ? 'Same / none selected' : 'No role selected'}
@@ -117,7 +118,7 @@ function ResourcePicker({
               {r.name} ({r.guildName})
             </option>
           ))}
-        </select>
+        </UiSelect>
       )}
       <input
         type="text"
@@ -336,13 +337,13 @@ export function CustomModuleModal({
                   </div>
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-[#c5cad3]">Cooldown (seconds)</label>
-                    <input
-                      type="number"
+                    <UiNumberInput
                       min={0}
                       max={3600}
+                      step={1}
                       value={form.cooldownSeconds}
-                      onChange={(e) => update('cooldownSeconds', Math.max(0, Number(e.target.value) || 0))}
-                      className={`${inputCls} font-mono tabular-nums`}
+                      ariaLabel="Cooldown in seconds"
+                      onChange={(next) => update('cooldownSeconds', next)}
                     />
                   </div>
                 </div>
@@ -361,17 +362,17 @@ export function CustomModuleModal({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-[#c5cad3]">Trigger mode</label>
-                    <select
+                    <UiSelect
                       value={form.triggerType}
                       onChange={(e) => update('triggerType', e.target.value as CustomModuleTrigger)}
-                      className={`${inputCls} cursor-pointer`}
+                      className="h-9 text-sm"
                     >
                       {TRIGGER_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>
                       ))}
-                    </select>
+                    </UiSelect>
                     <p className="text-[11px] text-[#7c838e]">
                       {TRIGGER_OPTIONS.find((o) => o.value === form.triggerType)?.hint}
                     </p>
@@ -379,17 +380,17 @@ export function CustomModuleModal({
 
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-[#c5cad3]">Response action</label>
-                    <select
+                    <UiSelect
                       value={form.actionType}
                       onChange={(e) => update('actionType', e.target.value as CustomModuleAction)}
-                      className={`${inputCls} cursor-pointer`}
+                      className="h-9 text-sm"
                     >
                       {ACTION_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>
                       ))}
-                    </select>
+                    </UiSelect>
                   </div>
                 </div>
 
@@ -462,16 +463,13 @@ export function CustomModuleModal({
                     <label className="block text-xs font-medium text-[#c5cad3]">Embed accent color</label>
                     <ColorPicker value={form.color} onChange={(hex) => update('color', hex)} />
                   </div>
-                  <div className="flex items-end pb-1">
-                    <label className="flex items-center gap-2.5 text-xs text-[#c5cad3] cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={form.timestamp}
-                        onChange={(e) => update('timestamp', e.target.checked)}
-                        className="w-4 h-4 rounded accent-[#5865f2]"
-                      />
-                      Include Discord timestamp
-                    </label>
+                  <div className="flex items-end">
+                    <UiCheckbox
+                      checked={form.timestamp}
+                      onChange={(next) => update('timestamp', next)}
+                      label="Include Discord timestamp"
+                      className="w-full h-10"
+                    />
                   </div>
                 </div>
 
@@ -612,15 +610,12 @@ export function CustomModuleModal({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-mono text-[#7c838e]">Field #{idx + 1}</span>
                           <div className="flex items-center gap-3">
-                            <label className="flex items-center gap-1.5 text-xs text-[#c5cad3] cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={field.inline}
-                                onChange={(e) => updateField(idx, { inline: e.target.checked })}
-                                className="w-3.5 h-3.5 accent-[#5865f2]"
-                              />
-                              Inline
-                            </label>
+                            <UiCheckbox
+                              checked={field.inline}
+                              onChange={(next) => updateField(idx, { inline: next })}
+                              label="Inline"
+                              compact
+                            />
                             <button
                               type="button"
                               onClick={() => removeField(idx)}
@@ -693,19 +688,19 @@ export function CustomModuleModal({
                       </div>
                       <div className="space-y-1.5">
                         <label className="block text-xs font-medium text-[#c5cad3]">Button style</label>
-                        <select
+                        <UiSelect
                           value={form.buttonStyle}
                           onChange={(e) =>
                             update('buttonStyle', e.target.value as CustomModuleButtonStyle)
                           }
-                          className={`${inputCls} cursor-pointer`}
+                          className="h-9 text-sm"
                         >
                           {BUTTON_STYLES.map((st) => (
                             <option key={st.value} value={st.value}>
                               {st.label}
                             </option>
                           ))}
-                        </select>
+                        </UiSelect>
                       </div>
                     </div>
 

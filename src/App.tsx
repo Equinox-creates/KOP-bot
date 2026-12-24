@@ -5,11 +5,13 @@ import {
   IconAlertCircle,
   IconAlertTriangle,
   IconArrowRight,
+  IconBook,
   IconBriefcase,
   IconCheck,
   IconCircleCheck,
   IconDeviceFloppy,
   IconExternalLink,
+  IconHelpCircle,
   IconInfoCircle,
   IconLayersIntersect,
   IconLayoutDashboard,
@@ -17,6 +19,7 @@ import {
   IconMenu2,
   IconMessage,
   IconPencil,
+  IconPin,
   IconPlus,
   IconPower,
   IconRefresh,
@@ -25,6 +28,7 @@ import {
   IconSettings,
   IconShield,
   IconShieldExclamation,
+  IconSparkles,
   IconTrash,
   IconUpload,
   IconUserMinus,
@@ -34,10 +38,12 @@ import {
 import { BotImage } from './components/BotImage';
 import { CreditsView } from './components/CreditsView';
 import { CustomModuleModal } from './components/CustomModuleModal';
+import { UiCheckbox, UiNumberInput, UiSelect } from './components/FormControls';
 import { InviteModal } from './components/InviteModal';
 import { MediaModal } from './components/MediaModal';
 import { ModuleEditorModal } from './components/ModuleEditorModal';
 import { MonitorCharts } from './components/MonitorCharts';
+import { WikiView } from './components/WikiView';
 import type {
   CustomModule,
   DiscordResource,
@@ -48,10 +54,11 @@ import type {
   MonitorData,
   ProfileData,
   ServerData,
+  StatusScheduleUnit,
   ToastMessage,
 } from './types';
 
-type TabId = 'dashboard' | 'general' | 'monitor' | 'actions' | 'setup' | 'credits';
+type TabId = 'dashboard' | 'general' | 'monitor' | 'actions' | 'wiki' | 'setup' | 'credits';
 
 interface ModuleMeta {
   key: ModuleKey;
@@ -82,6 +89,33 @@ const MODULE_LIST: ModuleMeta[] = [
     triggerEndpoint: '/api/trigger-help',
     triggerMethod: 'GET',
     triggerLabel: 'Send embed',
+  },
+  {
+    key: 'help_command',
+    title: 'Help Command',
+    description: 'Responds to a configurable chat command (like !help) with your custom help guide embed.',
+    icon: IconHelpCircle,
+    triggerEndpoint: '/api/trigger-help-command',
+    triggerMethod: 'POST',
+    triggerLabel: 'Send preview',
+  },
+  {
+    key: 'boost',
+    title: 'Server Boost',
+    description: 'Announces new server boosts, tracks boost count/tier, and optionally assigns a booster role.',
+    icon: IconSparkles,
+    triggerEndpoint: '/api/trigger-boost',
+    triggerMethod: 'POST',
+    triggerLabel: 'Send test',
+  },
+  {
+    key: 'sticky_message',
+    title: 'Sticky Messages',
+    description: 'Keeps a message pinned to the bottom of a channel by deleting and reposting after chat activity.',
+    icon: IconPin,
+    triggerEndpoint: '/api/trigger-sticky',
+    triggerMethod: 'POST',
+    triggerLabel: 'Post sticky',
   },
   {
     key: 'production',
@@ -133,13 +167,28 @@ const NAV_ITEMS: Array<{
   { id: 'general', label: 'Profile', icon: IconSettings },
   { id: 'monitor', label: 'Monitor', icon: IconActivity },
   { id: 'actions', label: 'Modules', icon: IconAdjustmentsHorizontal },
+  { id: 'wiki', label: 'Wiki', icon: IconBook },
   { id: 'setup', label: 'Configuration', icon: IconShield },
   { id: 'credits', label: 'Credits', icon: IconInfoCircle },
+];
+
+const RANDOM_STATUS_PRESETS = [
+  'Watching over the server',
+  'Guarding Kingdom of Powers',
+  'Listening for commands',
+  'Keeping spam out',
+  'Checking verification',
+  'Moderating channels',
+  'Ready to assist',
+  'Online and protecting KOP',
 ];
 
 const DEFAULT_PROFILE: ProfileData = {
   username: '',
   tag: '',
+  randomStatus: false,
+  randomStatusInterval: 30,
+  randomStatusUnit: 'seconds',
   avatarUrl: '',
   bannerUrl: '',
   description:
@@ -231,6 +280,9 @@ export default function App() {
   const [tempMediaUrl, setTempMediaUrl] = useState('');
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
   const [pendingTab, setPendingTab] = useState<TabId | null>(null);
+  const [showResetDialog, setShowResetDialog] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [showOfflineDialog, setShowOfflineDialog] = useState(false);
 
   // Feedback
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -247,6 +299,9 @@ export default function App() {
     isProfileLoaded &&
     (profileData.username !== editForm.username ||
       profileData.tag !== editForm.tag ||
+      Boolean(profileData.randomStatus) !== Boolean(editForm.randomStatus) ||
+      (profileData.randomStatusInterval ?? 30) !== (editForm.randomStatusInterval ?? 30) ||
+      (profileData.randomStatusUnit ?? 'seconds') !== (editForm.randomStatusUnit ?? 'seconds') ||
       profileData.avatarUrl !== editForm.avatarUrl ||
       profileData.bannerUrl !== editForm.bannerUrl ||
       profileData.description !== editForm.description);
@@ -296,6 +351,16 @@ export default function App() {
           const merged: ProfileData = {
             username: profileJson.data.username || '',
             tag: profileJson.data.tag || '',
+            randomStatus: Boolean(profileJson.data.randomStatus),
+            randomStatusInterval:
+              typeof profileJson.data.randomStatusInterval === 'number'
+                ? profileJson.data.randomStatusInterval
+                : 30,
+            randomStatusUnit:
+              profileJson.data.randomStatusUnit === 'minutes' ||
+              profileJson.data.randomStatusUnit === 'hours'
+                ? profileJson.data.randomStatusUnit
+                : 'seconds',
             avatarUrl: profileJson.data.avatarUrl || '',
             bannerUrl: profileJson.data.bannerUrl || '',
             description:
@@ -342,6 +407,9 @@ export default function App() {
           const next: ProfileData = {
             username: json.bot.username || prev.username,
             tag: prev.tag || (json.bot.tag ? `@${json.bot.tag}` : ''),
+            randomStatus: Boolean(prev.randomStatus),
+            randomStatusInterval: prev.randomStatusInterval ?? 30,
+            randomStatusUnit: prev.randomStatusUnit ?? 'seconds',
             avatarUrl: json.bot.avatarUrl || '',
             bannerUrl: json.bot.bannerUrl || '',
             description:
@@ -350,6 +418,9 @@ export default function App() {
           const changed =
             next.username !== prev.username ||
             next.tag !== prev.tag ||
+            Boolean(next.randomStatus) !== Boolean(prev.randomStatus) ||
+            (next.randomStatusInterval ?? 30) !== (prev.randomStatusInterval ?? 30) ||
+            (next.randomStatusUnit ?? 'seconds') !== (prev.randomStatusUnit ?? 'seconds') ||
             next.avatarUrl !== prev.avatarUrl ||
             next.bannerUrl !== prev.bannerUrl ||
             next.description !== prev.description;
@@ -357,6 +428,9 @@ export default function App() {
             const isClean =
               currentEdit.username === prev.username &&
               currentEdit.tag === prev.tag &&
+              Boolean(currentEdit.randomStatus) === Boolean(prev.randomStatus) &&
+              (currentEdit.randomStatusInterval ?? 30) === (prev.randomStatusInterval ?? 30) &&
+              (currentEdit.randomStatusUnit ?? 'seconds') === (prev.randomStatusUnit ?? 'seconds') &&
               currentEdit.avatarUrl === prev.avatarUrl &&
               currentEdit.bannerUrl === prev.bannerUrl &&
               currentEdit.description === prev.description;
@@ -380,13 +454,39 @@ export default function App() {
 
   useEffect(() => {
     const locked = Boolean(
-      activeModal || showUnsavedDialog || showInviteModal || activeModuleEdit || customModalOpen
+      activeModal ||
+        showUnsavedDialog ||
+        showResetDialog ||
+        showOfflineDialog ||
+        showInviteModal ||
+        activeModuleEdit ||
+        customModalOpen
     );
     document.body.style.overflow = locked ? 'hidden' : '';
     return () => {
       document.body.style.overflow = '';
     };
-  }, [activeModal, showUnsavedDialog, showInviteModal, activeModuleEdit, customModalOpen]);
+  }, [
+    activeModal,
+    showUnsavedDialog,
+    showResetDialog,
+    showOfflineDialog,
+    showInviteModal,
+    activeModuleEdit,
+    customModalOpen,
+  ]);
+
+  useEffect(() => {
+    if (!showResetDialog && !showOfflineDialog) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showResetDialog && !isResetting) setShowResetDialog(false);
+        if (showOfflineDialog && !toggling) setShowOfflineDialog(false);
+      }
+    };
+    document.addEventListener('keydown', onEsc);
+    return () => document.removeEventListener('keydown', onEsc);
+  }, [showResetDialog, isResetting, showOfflineDialog, toggling]);
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -468,6 +568,17 @@ export default function App() {
         const nextProfile: ProfileData = {
           username: json.data?.username ?? editForm.username,
           tag: json.data?.tag ?? editForm.tag,
+          randomStatus: Boolean(json.data?.randomStatus ?? editForm.randomStatus),
+          randomStatusInterval:
+            typeof json.data?.randomStatusInterval === 'number'
+              ? json.data.randomStatusInterval
+              : editForm.randomStatusInterval ?? 30,
+          randomStatusUnit:
+            json.data?.randomStatusUnit === 'minutes' ||
+            json.data?.randomStatusUnit === 'hours' ||
+            json.data?.randomStatusUnit === 'seconds'
+              ? json.data.randomStatusUnit
+              : editForm.randomStatusUnit ?? 'seconds',
           avatarUrl: json.data?.avatarUrl ?? editForm.avatarUrl,
           bannerUrl: json.data?.bannerUrl ?? editForm.bannerUrl,
           description: json.data?.description ?? editForm.description,
@@ -508,6 +619,15 @@ export default function App() {
         const synced: ProfileData = {
           username: json.data.username || '',
           tag: json.data.tag || '',
+          randomStatus: Boolean(json.data.randomStatus),
+          randomStatusInterval:
+            typeof json.data.randomStatusInterval === 'number'
+              ? json.data.randomStatusInterval
+              : 30,
+          randomStatusUnit:
+            json.data.randomStatusUnit === 'minutes' || json.data.randomStatusUnit === 'hours'
+              ? json.data.randomStatusUnit
+              : 'seconds',
           avatarUrl: json.data.avatarUrl || '',
           bannerUrl: json.data.bannerUrl || '',
           description: json.data.description ?? '',
@@ -660,6 +780,60 @@ export default function App() {
     }
   };
 
+  const handleResetDashboard = async () => {
+    setIsResetting(true);
+    try {
+      const res = await fetch('/api/reset', { method: 'POST' });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        if (json.modules) {
+          setModulesConfig(json.modules);
+        }
+        setCustomModules(Array.isArray(json.customModules) ? json.customModules : []);
+        const nextProfile: ProfileData = {
+          username: json.profile?.username || '',
+          tag: json.profile?.tag || '',
+          randomStatus: Boolean(json.profile?.randomStatus),
+          randomStatusInterval:
+            typeof json.profile?.randomStatusInterval === 'number'
+              ? json.profile.randomStatusInterval
+              : 30,
+          randomStatusUnit:
+            json.profile?.randomStatusUnit === 'minutes' ||
+            json.profile?.randomStatusUnit === 'hours'
+              ? json.profile.randomStatusUnit
+              : 'seconds',
+          avatarUrl: json.profile?.avatarUrl || '',
+          bannerUrl: json.profile?.bannerUrl || '',
+          description:
+            typeof json.profile?.description === 'string'
+              ? json.profile.description
+              : DEFAULT_PROFILE.description,
+        };
+        setProfileData(nextProfile);
+        setEditForm(nextProfile);
+        setPendingOfflineSync(false);
+        setActiveModuleEdit(null);
+        setEditModuleForm(null);
+        setCustomModalOpen(false);
+        setEditingCustomModule(null);
+        setConfirmDeleteCustomId(null);
+        if (json.bot) {
+          setData((prev) => (prev ? { ...prev, bot: json.bot } : prev));
+        }
+        setShowResetDialog(false);
+        triggerHaptic([30, 40, 30]);
+        showToast('success', 'Dashboard settings reset to defaults.');
+      } else {
+        showToast('error', json.error || 'Could not reset dashboard data.');
+      }
+    } catch {
+      showToast('error', 'Could not reset dashboard data.');
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
   const botOnline = Boolean(data?.bot);
   const displayAvatar = !pendingOfflineSync && data?.bot ? data.bot.avatarUrl || '' : profileData.avatarUrl || data?.bot?.avatarUrl || '';
   const displayBanner = !pendingOfflineSync && data?.bot ? data.bot.bannerUrl || '' : profileData.bannerUrl || data?.bot?.bannerUrl || '';
@@ -764,7 +938,13 @@ export default function App() {
               {data?.hasToken && (
                 <button
                   type="button"
-                  onClick={() => toggleBot(botOnline ? 'stop' : 'start')}
+                  onClick={() => {
+                    if (botOnline) {
+                      setShowOfflineDialog(true);
+                    } else {
+                      toggleBot('start');
+                    }
+                  }}
                   disabled={toggling || statusLoading}
                   title={botOnline ? 'Take bot offline' : 'Bring bot online'}
                   aria-label={botOnline ? 'Take bot offline' : 'Bring bot online'}
@@ -993,16 +1173,95 @@ export default function App() {
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <label className="block text-xs font-medium text-[#c5cad3]">
               Custom status / role label
             </label>
             <input
               type="text"
               value={editForm.tag}
+              disabled={Boolean(editForm.randomStatus)}
               onChange={(e) => setEditForm({ ...editForm, tag: e.target.value })}
-              className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-sm font-mono text-[#eceef2] focus:outline-none focus:border-[#5865f2] transition-colors"
+              placeholder={editForm.randomStatus ? 'Rotating automatically...' : 'e.g. Watching over the server'}
+              className={`w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-sm font-mono text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors ${
+                editForm.randomStatus ? 'opacity-60 cursor-not-allowed' : ''
+              }`}
             />
+            <UiCheckbox
+              checked={Boolean(editForm.randomStatus)}
+              onChange={(nextRandom) => {
+                if (nextRandom) {
+                  const pool = RANDOM_STATUS_PRESETS.filter((s) => s !== editForm.tag);
+                  const pick =
+                    pool[Math.floor(Math.random() * pool.length)] || RANDOM_STATUS_PRESETS[0];
+                  setEditForm({
+                    ...editForm,
+                    randomStatus: true,
+                    randomStatusInterval: editForm.randomStatusInterval ?? 30,
+                    randomStatusUnit: editForm.randomStatusUnit ?? 'seconds',
+                    tag: pick,
+                  });
+                } else {
+                  setEditForm({ ...editForm, randomStatus: false });
+                }
+              }}
+              label="Random status"
+              description={
+                editForm.randomStatus
+                  ? `Rotates randomly every ${editForm.randomStatusInterval ?? 30} ${editForm.randomStatusUnit ?? 'seconds'}`
+                  : 'Automatically rotates a random status on Discord'
+              }
+            />
+            {editForm.randomStatus && (
+              <div className="rounded-lg bg-[#111215] border border-[#2c303a] p-3 space-y-2">
+                <label className="block text-[11px] font-medium text-[#949ba4]">
+                  Change status every
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <UiNumberInput
+                    value={editForm.randomStatusInterval ?? 30}
+                    min={(editForm.randomStatusUnit ?? 'seconds') === 'seconds' ? 10 : 1}
+                    max={
+                      (editForm.randomStatusUnit ?? 'seconds') === 'hours'
+                        ? 24
+                        : (editForm.randomStatusUnit ?? 'seconds') === 'minutes'
+                          ? 1440
+                          : 3600
+                    }
+                    step={1}
+                    ariaLabel="Status rotation interval"
+                    onChange={(next) =>
+                      setEditForm({ ...editForm, randomStatusInterval: next })
+                    }
+                  />
+                  <UiSelect
+                    value={editForm.randomStatusUnit ?? 'seconds'}
+                    aria-label="Status rotation unit"
+                    className="h-9 text-xs"
+                    onChange={(e) => {
+                      const nextUnit = e.target.value as StatusScheduleUnit;
+                      const prevVal = editForm.randomStatusInterval ?? 30;
+                      const nextMin = nextUnit === 'seconds' ? 10 : 1;
+                      const nextMax =
+                        nextUnit === 'hours' ? 24 : nextUnit === 'minutes' ? 1440 : 3600;
+                      const clamped = Math.min(nextMax, Math.max(nextMin, prevVal));
+                      setEditForm({
+                        ...editForm,
+                        randomStatusUnit: nextUnit,
+                        randomStatusInterval: clamped,
+                      });
+                    }}
+                  >
+                    <option value="seconds">Seconds</option>
+                    <option value="minutes">Minutes</option>
+                    <option value="hours">Hours</option>
+                  </UiSelect>
+                </div>
+                <p className="text-[11px] text-[#6d737c]">
+                  Minimum 10 seconds, maximum 24 hours.
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1464,6 +1723,26 @@ export default function App() {
           </ol>
         </section>
       )}
+
+      {/* Reset Dashboard Data */}
+      <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
+          <h3 className="text-sm font-semibold text-[#eceef2]">Reset dashboard data</h3>
+          <p className="text-xs text-[#7c838e] leading-relaxed max-w-xl">
+            Restores built-in modules to defaults, removes all custom modules, and clears local
+            profile overrides and monitor history. Your bot token, environment variables, and
+            Discord servers are not affected.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowResetDialog(true)}
+          className="h-9 px-4 rounded-lg bg-[#da373c]/15 hover:bg-[#da373c] border border-[#da373c]/40 hover:border-[#da373c] text-[#f2787b] hover:text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <IconRotateClockwise size={14} stroke={1.75} />
+          Reset
+        </button>
+      </section>
     </div>
   );
 
@@ -1471,7 +1750,7 @@ export default function App() {
     <div className="min-h-screen bg-[#0e0f11] text-[#eceef2] font-sans flex">
       {/* Sidebar */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-[60] w-60 bg-[#111215] border-r border-[#22252b] flex flex-col transform transition-transform duration-200 ease-out ${
+        className={`fixed inset-y-0 left-0 z-[60] w-60 h-[100dvh] bg-[#111215] border-r border-[#22252b] flex flex-col overflow-hidden transform transition-transform duration-200 ease-out ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -1489,7 +1768,7 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto overscroll-contain">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1511,7 +1790,28 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#22252b] shrink-0">
+        <div className="px-3 py-2.5 border-t border-[#22252b] bg-[#111215] space-y-1 shrink-0">
+          <a
+            href="https://kop-wikis.ewps.workers.dev/bot-faq-"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full h-9 px-3 rounded-lg flex items-center justify-between gap-2 text-xs font-medium text-[#949ba4] hover:text-[#eceef2] hover:bg-[#181a1f] transition-colors whitespace-nowrap"
+          >
+            <span className="truncate">Bot Wiki</span>
+            <IconExternalLink size={14} stroke={1.75} className="shrink-0 opacity-70" />
+          </a>
+          <a
+            href="https://kop-wikis.ewps.workers.dev/service-and-policy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full h-9 px-3 rounded-lg flex items-center justify-between gap-2 text-xs font-medium text-[#949ba4] hover:text-[#eceef2] hover:bg-[#181a1f] transition-colors whitespace-nowrap"
+          >
+            <span className="truncate">Policy &amp; terms</span>
+            <IconExternalLink size={14} stroke={1.75} className="shrink-0 opacity-70" />
+          </a>
+        </div>
+
+        <div className="p-4 border-t border-[#22252b] bg-[#111215] shrink-0">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-[#7c838e]">Status</span>
             <span className={`font-medium ${statusTone}`}>
@@ -1530,7 +1830,7 @@ export default function App() {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col md:pl-60">
         {/* Top Bar (compact 56px, well under 15% mobile height) */}
         <header className="h-14 sticky top-0 z-[40] bg-[#0e0f11]/95 backdrop-blur-sm border-b border-[#22252b] px-4 md:px-8 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -1574,6 +1874,15 @@ export default function App() {
           {activeTab === 'general' && renderGeneral()}
           {activeTab === 'monitor' && renderMonitor()}
           {activeTab === 'actions' && renderActions()}
+          {activeTab === 'wiki' && (
+            <WikiView
+              modulesConfig={modulesConfig}
+              customModules={customModules}
+              botName={displayName}
+              onNavigateModules={() => handleTabClick('actions')}
+              onCopySuccess={(msg) => showToast('success', msg)}
+            />
+          )}
           {activeTab === 'setup' && renderSetup()}
           {activeTab === 'credits' && <CreditsView />}
         </main>
@@ -1652,6 +1961,116 @@ export default function App() {
                 className="h-9 px-4 rounded-lg text-sm font-medium text-white bg-[#da373c] hover:bg-[#b82c30] transition-colors cursor-pointer"
               >
                 Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Dashboard Confirmation Dialog */}
+      {showResetDialog && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-dialog-title"
+        >
+          <div
+            className="absolute inset-0 bg-black/70 backdrop-blur-[2px]"
+            onClick={() => {
+              if (!isResetting) setShowResetDialog(false);
+            }}
+          />
+          <div className="relative w-full max-w-sm bg-[#16181c] border border-[#25282f] rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 text-[#f2787b]">
+              <IconAlertTriangle size={20} stroke={1.75} className="shrink-0" />
+              <h3 id="reset-dialog-title" className="text-base font-semibold text-[#eceef2]">
+                Reset dashboard data?
+              </h3>
+            </div>
+            <p className="text-sm text-[#949ba4] leading-relaxed">
+              This will restore built-in modules to defaults, delete all custom modules, clear local
+              profile overrides, and reset the monitor charts. This cannot be undone.
+            </p>
+            <p className="text-xs text-[#7c838e]">
+              Your Discord bot token, environment variables, and servers remain untouched.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isResetting}
+                onClick={() => setShowResetDialog(false)}
+                className="h-9 px-4 rounded-lg text-sm font-medium text-[#d5d9e0] bg-[#23262d] hover:bg-[#2d313a] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isResetting}
+                onClick={handleResetDashboard}
+                className="h-9 px-4 rounded-lg text-sm font-medium text-white bg-[#da373c] hover:bg-[#b82c30] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isResetting ? (
+                  <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
+                ) : (
+                  <IconRotateClockwise size={14} stroke={1.75} />
+                )}
+                {isResetting ? 'Resetting...' : 'Reset everything'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Go Offline Confirmation Dialog */}
+      {showOfflineDialog && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="offline-dialog-title"
+        >
+          <div
+            className="absolute inset-0 bg-black/70 backdrop-blur-[2px]"
+            onClick={() => {
+              if (!toggling) setShowOfflineDialog(false);
+            }}
+          />
+          <div className="relative w-full max-w-sm bg-[#16181c] border border-[#25282f] rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 text-[#f2787b]">
+              <IconPower size={20} stroke={1.75} className="shrink-0" />
+              <h3 id="offline-dialog-title" className="text-base font-semibold text-[#eceef2]">
+                Take bot offline?
+              </h3>
+            </div>
+            <p className="text-sm text-[#949ba4] leading-relaxed">
+              Disconnecting will pause all automated modules, chat commands, moderation logs, and
+              interactive buttons until you bring the bot back online.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={toggling}
+                onClick={() => setShowOfflineDialog(false)}
+                className="h-9 px-4 rounded-lg text-sm font-medium text-[#d5d9e0] bg-[#23262d] hover:bg-[#2d313a] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={toggling}
+                onClick={async () => {
+                  await toggleBot('stop');
+                  setShowOfflineDialog(false);
+                }}
+                className="h-9 px-4 rounded-lg text-sm font-medium text-white bg-[#da373c] hover:bg-[#b82c30] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {toggling ? (
+                  <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
+                ) : (
+                  <IconPower size={14} stroke={1.75} />
+                )}
+                {toggling ? 'Stopping...' : 'Go offline'}
               </button>
             </div>
           </div>

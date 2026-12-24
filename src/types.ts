@@ -51,9 +51,14 @@ export interface MonitorData {
   history?: MonitorSample[];
 }
 
+export type StatusScheduleUnit = 'seconds' | 'minutes' | 'hours';
+
 export interface ProfileData {
   username: string;
   tag: string;
+  randomStatus?: boolean;
+  randomStatusInterval?: number;
+  randomStatusUnit?: StatusScheduleUnit;
   avatarUrl: string;
   bannerUrl: string;
   description: string;
@@ -65,6 +70,11 @@ export interface ModuleConfig {
   watchChannelId?: string;
   logChannelId?: string;
   roleId?: string;
+  commandTrigger?: string;
+  cooldownSeconds?: number;
+  replyInDm?: boolean;
+  deleteTrigger?: boolean;
+  buttonUrl?: string;
   content: string;
   title: string;
   description: string;
@@ -85,8 +95,11 @@ export interface DiscordResource {
 export type ModuleKey =
   | 'verification'
   | 'help'
+  | 'help_command'
   | 'production'
   | 'welcome'
+  | 'boost'
+  | 'sticky_message'
   | 'honeypot'
   | 'member_joined_log'
   | 'member_left_log';

@@ -80,10 +80,8 @@ export function CreditsView() {
                 rel="noopener noreferrer"
                 className="group px-6 py-4 flex items-center justify-between gap-4 hover:bg-[#1a1d23] transition-colors"
               >
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
-                    <Icon size={20} stroke={1.75} className="text-[#eceef2]" />
-                  </div>
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <Icon size={22} stroke={1.75} className="text-[#eceef2] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#eceef2] truncate">{item.name}</p>
                     <p className="text-xs text-[#7c838e] mt-0.5">{item.role}</p>
@@ -109,9 +107,7 @@ export function CreditsView() {
           className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#1a1d23] transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#111215] border border-[#2c303a] flex items-center justify-center shrink-0">
-              <IconFileText size={18} stroke={1.75} className="text-[#c5cad3]" />
-            </div>
+            <IconFileText size={20} stroke={1.75} className="text-[#c5cad3] shrink-0" />
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-[#eceef2]">Terms &amp; Policy</h3>
               <p className="text-xs text-[#7c838e] mt-0.5">

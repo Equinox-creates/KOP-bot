@@ -8,6 +8,7 @@
 @layer base {
   html,
   body {
+    color-scheme: dark;
     background-color: #0e0f11;
     color: #eceef2;
     font-family: var(--font-sans);
@@ -78,6 +79,17 @@ input[type="color"].color-swatch::-webkit-color-swatch {
 input[type="color"].color-swatch::-moz-color-swatch {
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;
+}
+
+/* Hide native browser number input spinners in favor of custom steppers */
+input[type="number"].no-number-spinner::-webkit-outer-spin-button,
+input[type="number"].no-number-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"].no-number-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }
 
 /* Subtle scrollbars */

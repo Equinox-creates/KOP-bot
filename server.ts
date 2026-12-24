@@ -78,7 +78,14 @@ const toDiscordImageDataUri = async (value: string): Promise<string | null> => {
 
 const applyPlaceholders = (
   text: string,
-  vars: { userId?: string; userTag?: string; username?: string; serverName?: string }
+  vars: {
+    userId?: string;
+    userTag?: string;
+    username?: string;
+    serverName?: string;
+    boostCount?: number;
+    boostTier?: number;
+  }
 ) => {
   let out = text;
   if (vars.userId) {
@@ -87,6 +94,12 @@ const applyPlaceholders = (
   if (vars.userTag) out = out.replaceAll("{{user.tag}}", vars.userTag);
   if (vars.username) out = out.replaceAll("{{user.username}}", vars.username);
   if (vars.serverName) out = out.replaceAll("{{server.name}}", vars.serverName);
+  if (typeof vars.boostCount === "number") {
+    out = out.replaceAll("{{boost.count}}", String(vars.boostCount));
+  }
+  if (typeof vars.boostTier === "number") {
+    out = out.replaceAll("{{boost.tier}}", String(vars.boostTier));
+  }
   return out;
 };
 
@@ -208,15 +221,15 @@ async function startServer() {
         }
       });
 
-      // Apply saved status text if present
+      // Apply saved status text or start random status rotation
       try {
         const saved = readSavedProfile();
-        if (saved.tag && client.user) {
-          client.user.setPresence({
-            activities: [{ name: saved.tag.replace(/^@/, ""), type: ActivityType.Custom }],
-            status: "online",
-          });
-        }
+        syncRandomStatusRotation(
+          Boolean(saved.randomStatus),
+          saved.tag || "",
+          saved.randomStatusInterval,
+          saved.randomStatusUnit
+        );
       } catch (err) {
         console.error("Error applying saved presence:", err);
       }
@@ -470,6 +483,97 @@ async function startServer() {
         }
       } catch (err) {
         console.error("Error running custom message module:", err);
+      }
+      // --- Configurable Built-in Help Command Module ---
+      try {
+        const helpCmd = getModulesConfig().help_command;
+        if (helpCmd && helpCmd.enabled !== false) {
+          const trigger = (helpCmd.commandTrigger || "!help").trim().toLowerCase();
+          const msgLower = message.content.trim().toLowerCase();
+          const matchesCmd =
+            Boolean(trigger) && (msgLower === trigger || msgLower.startsWith(`${trigger} `));
+          const inAllowedChannel =
+            !helpCmd.watchChannelId || message.channel.id === helpCmd.watchChannelId;
+          const hasRequiredRole =
+            !helpCmd.roleId || Boolean(message.member?.roles.cache.has(helpCmd.roleId));
+
+          if (matchesCmd && inAllowedChannel && hasRequiredRole) {
+            const cdKey = `help:${message.author.id}`;
+            const now = Date.now();
+            const lastUsed = helpCommandCooldowns.get(cdKey) || 0;
+            if (now - lastUsed >= 3000) {
+              helpCommandCooldowns.set(cdKey, now);
+              const vars = {
+                userId: message.author.id,
+                userTag: message.author.tag,
+                username: message.author.username,
+                serverName: message.guild?.name || "",
+                boostCount: message.guild?.premiumSubscriptionCount ?? 0,
+                boostTier: message.guild?.premiumTier ?? 0,
+              };
+              const payload = buildBuiltinModulePayload(helpCmd, client?.user, message.author, vars, true);
+              if (helpCmd.deleteTrigger) {
+                await message.delete().catch(() => {});
+              }
+              if (helpCmd.replyInDm) {
+                await message.author.send(payload).catch(async () => {
+                  if (message.channel.isTextBased()) {
+                    await (message.channel as any).send(payload).catch(() => {});
+                  }
+                });
+              } else if (message.channel.isTextBased()) {
+                await (message.channel as any).send(payload).catch(() => {});
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Error running help command module:", err);
+      }
+
+      // --- Sticky Message Auto-Repost Module ---
+      try {
+        const stickyCfg = getModulesConfig().sticky_message;
+        if (
+          stickyCfg &&
+          stickyCfg.enabled !== false &&
+          stickyCfg.channelId &&
+          message.channel.id === stickyCfg.channelId
+        ) {
+          scheduleStickyRepost(message.channel as any, stickyCfg);
+        }
+      } catch (err) {
+        console.error("Error scheduling sticky message:", err);
+      }
+    });
+
+    // --- Server Boost Announcement Module ---
+    client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
+      try {
+        const startedBoosting = !oldMember.premiumSince && Boolean(newMember.premiumSince);
+        if (!startedBoosting) return;
+        const boostCfg = getModulesConfig().boost;
+        if (!boostCfg || boostCfg.enabled === false) return;
+
+        if (boostCfg.roleId) {
+          await newMember.roles.add(boostCfg.roleId).catch(() => {});
+        }
+        if (!boostCfg.channelId) return;
+        const boostChannel = await newMember.guild.channels.fetch(boostCfg.channelId).catch(() => null);
+        if (!boostChannel || !boostChannel.isTextBased()) return;
+
+        const vars = {
+          userId: newMember.id,
+          userTag: newMember.user.tag,
+          username: newMember.user.username,
+          serverName: newMember.guild.name,
+          boostCount: newMember.guild.premiumSubscriptionCount ?? 0,
+          boostTier: newMember.guild.premiumTier ?? 0,
+        };
+        const payload = buildBuiltinModulePayload(boostCfg, client?.user, newMember.user, vars, false);
+        await (boostChannel as any).send(payload).catch(() => {});
+      } catch (err) {
+        console.error("Error handling server boost event:", err);
       }
     });
 
@@ -1048,6 +1152,10 @@ async function startServer() {
   
   function stopBot() {
     isManualOffline = true;
+    if (randomStatusTimer) {
+      clearInterval(randomStatusTimer);
+      randomStatusTimer = null;
+    }
     if (client) {
       client.destroy();
       client = null;
@@ -1085,9 +1193,89 @@ async function startServer() {
     return {};
   };
 
+  const RANDOM_STATUS_POOL = [
+    "Watching over the server",
+    "Guarding Kingdom of Powers",
+    "Listening for commands",
+    "Keeping spam out",
+    "Checking verification",
+    "Moderating channels",
+    "Ready to assist",
+    "Online and protecting KOP",
+  ];
+  let randomStatusTimer: ReturnType<typeof setInterval> | null = null;
+  let lastRandomStatus = "";
+
+  const pickRandomStatus = () => {
+    const candidates = RANDOM_STATUS_POOL.filter((s) => s !== lastRandomStatus);
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)] || RANDOM_STATUS_POOL[0];
+    lastRandomStatus = chosen;
+    return chosen;
+  };
+
+  const setBotCustomStatus = (text: string) => {
+    if (!client || !client.isReady() || !client.user) return;
+    const cleaned = text.replace(/^@/, "").trim();
+    client.user.setPresence({
+      activities: cleaned ? [{ name: cleaned, type: ActivityType.Custom }] : [],
+      status: "online",
+    });
+  };
+
+  type StatusScheduleUnit = "seconds" | "minutes" | "hours";
+  const VALID_STATUS_UNITS: StatusScheduleUnit[] = ["seconds", "minutes", "hours"];
+
+  const sanitizeStatusSchedule = (
+    rawInterval: unknown,
+    rawUnit: unknown
+  ): { interval: number; unit: StatusScheduleUnit; ms: number } => {
+    const unit: StatusScheduleUnit =
+      typeof rawUnit === "string" && VALID_STATUS_UNITS.includes(rawUnit as StatusScheduleUnit)
+        ? (rawUnit as StatusScheduleUnit)
+        : "seconds";
+    const parsed = Number(rawInterval);
+    const fallback = unit === "seconds" ? 30 : 5;
+    const base = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+    const min = unit === "seconds" ? 10 : 1;
+    const max = unit === "hours" ? 24 : unit === "minutes" ? 1440 : 3600;
+    const interval = Math.min(max, Math.max(min, base));
+    const multiplier = unit === "hours" ? 3_600_000 : unit === "minutes" ? 60_000 : 1_000;
+    const ms = Math.min(86_400_000, Math.max(10_000, interval * multiplier));
+    return { interval, unit, ms };
+  };
+
+  const syncRandomStatusRotation = (
+    enabled: boolean,
+    manualTag = "",
+    rawInterval?: unknown,
+    rawUnit?: unknown
+  ) => {
+    if (randomStatusTimer) {
+      clearInterval(randomStatusTimer);
+      randomStatusTimer = null;
+    }
+    if (!client || !client.isReady() || !client.user) return;
+    if (enabled) {
+      const { ms } = sanitizeStatusSchedule(rawInterval, rawUnit);
+      const next = pickRandomStatus();
+      setBotCustomStatus(next);
+      randomStatusTimer = setInterval(() => {
+        if (!client || !client.isReady() || !client.user) return;
+        setBotCustomStatus(pickRandomStatus());
+      }, ms);
+      return next;
+    }
+    setBotCustomStatus(manualTag);
+    return manualTag;
+  };
+
   app.get("/api/profile", async (req, res) => {
     try {
       const saved = readSavedProfile();
+      const savedSchedule = sanitizeStatusSchedule(
+        saved.randomStatusInterval,
+        saved.randomStatusUnit
+      );
       const isOnline = Boolean(client && client.isReady() && client.user);
       if (isOnline && !saved._pendingSync) {
         const live = await refreshBotInfo(false);
@@ -1098,6 +1286,9 @@ async function startServer() {
           data: {
             username: live?.username || saved.username || "",
             tag: typeof saved.tag === "string" ? saved.tag : (live?.tag ? `@${live.tag}` : ""),
+            randomStatus: Boolean(saved.randomStatus),
+            randomStatusInterval: savedSchedule.interval,
+            randomStatusUnit: savedSchedule.unit,
             avatarUrl: live?.avatarUrl || "",
             bannerUrl: live?.bannerUrl || "",
             description: live?.description ?? saved.description ?? "",
@@ -1112,6 +1303,9 @@ async function startServer() {
         data: {
           username: saved.username || "",
           tag: saved.tag || "",
+          randomStatus: Boolean(saved.randomStatus),
+          randomStatusInterval: savedSchedule.interval,
+          randomStatusUnit: savedSchedule.unit,
           avatarUrl: saved.avatarUrl || "",
           bannerUrl: saved.bannerUrl || "",
           description: saved.description || "",
@@ -1129,10 +1323,17 @@ async function startServer() {
         return res.status(400).json({ success: false, error: "Bot is offline. Bring it online to sync from Discord." });
       }
       const saved = readSavedProfile();
+      const savedSchedule = sanitizeStatusSchedule(
+        saved.randomStatusInterval,
+        saved.randomStatusUnit
+      );
       const live = await refreshBotInfo(true);
       const syncedData = {
         username: live?.username || "",
         tag: typeof saved.tag === "string" ? saved.tag : (live?.tag ? `@${live.tag}` : ""),
+        randomStatus: Boolean(saved.randomStatus),
+        randomStatusInterval: savedSchedule.interval,
+        randomStatusUnit: savedSchedule.unit,
         avatarUrl: live?.avatarUrl || "",
         bannerUrl: live?.bannerUrl || "",
         description: live?.description ?? "",
@@ -1153,9 +1354,20 @@ async function startServer() {
       if (!isSafeUrl(avatarUrl) || !isSafeUrl(bannerUrl)) {
         return res.status(400).json({ success: false, error: "Invalid image URL scheme." });
       }
+      const requestedSchedule = sanitizeStatusSchedule(
+        body.randomStatusInterval,
+        body.randomStatusUnit
+      );
+      const previousSchedule = sanitizeStatusSchedule(
+        previous.randomStatusInterval,
+        previous.randomStatusUnit
+      );
       const requested = {
         username: typeof body.username === "string" ? body.username.trim().slice(0, 32) : "",
         tag: typeof body.tag === "string" ? body.tag.trim().slice(0, 64) : "",
+        randomStatus: Boolean(body.randomStatus),
+        randomStatusInterval: requestedSchedule.interval,
+        randomStatusUnit: requestedSchedule.unit,
         avatarUrl,
         bannerUrl,
         description: typeof body.description === "string" ? body.description.slice(0, 400) : "",
@@ -1219,15 +1431,32 @@ async function startServer() {
           }
         }
 
-        // 5. Sync custom status / role text to Discord presence
-        if (requested.tag !== (previous.tag || "") || Boolean(previous._pendingSync)) {
+        // 5. Sync custom status / role text or random rotation schedule to Discord presence
+        let appliedTag = requested.tag;
+        const scheduleChanged =
+          requested.randomStatusInterval !== previousSchedule.interval ||
+          requested.randomStatusUnit !== previousSchedule.unit;
+        if (
+          requested.tag !== (previous.tag || "") ||
+          requested.randomStatus !== Boolean(previous.randomStatus) ||
+          (requested.randomStatus && scheduleChanged) ||
+          Boolean(previous._pendingSync)
+        ) {
           try {
-            const statusText = requested.tag.replace(/^@/, "").trim();
-            client.user.setPresence({
-              activities: statusText ? [{ name: statusText, type: ActivityType.Custom }] : [],
-              status: "online",
-            });
-            synced.push("status");
+            const activeStatus = syncRandomStatusRotation(
+              requested.randomStatus,
+              requested.tag,
+              requested.randomStatusInterval,
+              requested.randomStatusUnit
+            );
+            if (requested.randomStatus && typeof activeStatus === "string") {
+              appliedTag = activeStatus;
+            }
+            synced.push(
+              requested.randomStatus
+                ? `random status (${requested.randomStatusInterval} ${requested.randomStatusUnit})`
+                : "status"
+            );
           } catch (err: any) {
             warnings.push(`Status: ${err.message || "Could not update presence."}`);
           }
@@ -1237,7 +1466,10 @@ async function startServer() {
         const liveAfter = await refreshBotInfo(true);
         const authoritative = {
           username: liveAfter?.username || requested.username,
-          tag: requested.tag,
+          tag: appliedTag,
+          randomStatus: requested.randomStatus,
+          randomStatusInterval: requested.randomStatusInterval,
+          randomStatusUnit: requested.randomStatusUnit,
           avatarUrl: liveAfter?.avatarUrl || "",
           bannerUrl: liveAfter?.bannerUrl || "",
           description: liveAfter?.description ?? requested.description,
@@ -1376,7 +1608,190 @@ async function startServer() {
       footerText: "KOP • Create request",
       footerIcon: "",
       buttonLabel: "Send Request !"
+    },
+    boost: {
+      enabled: true,
+      channelId: DEFAULT_WELCOME_CHANNEL_ID,
+      watchChannelId: "",
+      logChannelId: "",
+      roleId: "",
+      commandTrigger: "",
+      cooldownSeconds: 0,
+      replyInDm: false,
+      deleteTrigger: false,
+      buttonUrl: "",
+      content: "Thank you for boosting <@{{user.id}}>!",
+      title: "New Server Boost",
+      description: "**{{user.tag}}** just boosted **{{server.name}}**!\n\nWe now have **{{boost.count}}** boosts (Level {{boost.tier}}).",
+      color: "#F47FFF",
+      imageUrl: "",
+      thumbnailUrl: "{{user.avatar}}",
+      footerText: "Thank you for supporting the server",
+      footerIcon: "",
+      buttonLabel: ""
+    },
+    sticky_message: {
+      enabled: false,
+      channelId: "",
+      watchChannelId: "",
+      logChannelId: "",
+      roleId: "",
+      commandTrigger: "",
+      cooldownSeconds: 2,
+      replyInDm: false,
+      deleteTrigger: false,
+      buttonUrl: "",
+      content: "",
+      title: "Pinned Reminder",
+      description: "Please keep this channel on topic and follow the server rules.",
+      color: "#5865F2",
+      imageUrl: "",
+      thumbnailUrl: "",
+      footerText: "Sticky message",
+      footerIcon: "",
+      buttonLabel: ""
+    },
+    help_command: {
+      enabled: true,
+      channelId: DEFAULT_HELP_CHANNEL_ID,
+      watchChannelId: "",
+      logChannelId: "",
+      roleId: "",
+      commandTrigger: "!help",
+      cooldownSeconds: 3,
+      replyInDm: false,
+      deleteTrigger: false,
+      buttonUrl: "",
+      content: "",
+      title: "Bot Help Guide",
+      description: "Here are the available commands and resources for **{{server.name}}**:\n\n• **!help** — Shows this help message\n• Need staff support? Open a ticket in the Help channel.",
+      color: "#5865F2",
+      imageUrl: "",
+      thumbnailUrl: "",
+      footerText: "Requested by {{user.username}}",
+      footerIcon: "",
+      buttonLabel: ""
     }
+  };
+
+  const stickyMessageIds = new Map<string, string>();
+  const stickyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const helpCommandCooldowns = new Map<string, number>();
+
+  const buildBuiltinModulePayload = (
+    cfg: any,
+    botUser: any,
+    targetUser: any,
+    vars: {
+      userId?: string;
+      userTag?: string;
+      username?: string;
+      serverName?: string;
+      boostCount?: number;
+      boostTier?: number;
+    },
+    allowLinkButton: boolean
+  ) => {
+    const payload: any = {};
+    if (cfg.content && cfg.content.trim()) {
+      payload.content = applyPlaceholders(cfg.content, vars);
+    }
+    const embed = new EmbedBuilder().setColor(
+      (isValidHexColor(cfg.color) ? cfg.color : "#5865F2") as any
+    );
+    let hasEmbed = false;
+    if (cfg.title && cfg.title.trim()) {
+      embed.setTitle(applyPlaceholders(cfg.title, vars));
+      hasEmbed = true;
+    }
+    if (cfg.description && cfg.description.trim()) {
+      embed.setDescription(applyPlaceholders(cfg.description, vars));
+      hasEmbed = true;
+    }
+    const img = resolveEmbedMedia(cfg.imageUrl, botUser, targetUser);
+    if (img) {
+      embed.setImage(img);
+      hasEmbed = true;
+    }
+    const thumb = resolveEmbedMedia(cfg.thumbnailUrl, botUser, targetUser);
+    if (thumb) {
+      embed.setThumbnail(thumb);
+      hasEmbed = true;
+    }
+    if (cfg.footerText && cfg.footerText.trim()) {
+      embed.setFooter({
+        text: applyPlaceholders(cfg.footerText, vars),
+        iconURL:
+          resolveEmbedMedia(cfg.footerIcon, botUser, targetUser) ||
+          botUser?.displayAvatarURL?.() ||
+          undefined,
+      });
+      hasEmbed = true;
+    }
+    if (hasEmbed) {
+      embed.setTimestamp();
+      payload.embeds = [embed];
+    }
+    if (
+      allowLinkButton &&
+      cfg.buttonLabel &&
+      cfg.buttonLabel.trim() &&
+      typeof cfg.buttonUrl === "string" &&
+      /^https?:\/\//i.test(cfg.buttonUrl.trim())
+    ) {
+      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setLabel(cfg.buttonLabel.trim().slice(0, 80))
+          .setStyle(ButtonStyle.Link)
+          .setURL(cfg.buttonUrl.trim())
+      );
+      payload.components = [row];
+    }
+    if (!payload.content && !payload.embeds) {
+      payload.content = "Module message configured.";
+    }
+    return payload;
+  };
+
+  const repostStickyMessage = async (channel: any, cfg: any) => {
+    const channelId = channel?.id;
+    if (!channelId || !channel?.isTextBased?.()) return;
+    const prevId = stickyMessageIds.get(channelId);
+    if (prevId) {
+      const prevMsg = await channel.messages.fetch(prevId).catch(() => null);
+      if (prevMsg) {
+        await prevMsg.delete().catch(() => {});
+      }
+      stickyMessageIds.delete(channelId);
+    }
+    const vars = {
+      userId: client?.user?.id || "",
+      userTag: client?.user?.tag || "",
+      username: client?.user?.username || "",
+      serverName: channel.guild?.name || "",
+      boostCount: channel.guild?.premiumSubscriptionCount ?? 0,
+      boostTier: channel.guild?.premiumTier ?? 0,
+    };
+    const payload = buildBuiltinModulePayload(cfg, client?.user, client?.user, vars, false);
+    const sent = await channel.send(payload).catch(() => null);
+    if (sent?.id) {
+      stickyMessageIds.set(channelId, sent.id);
+    }
+  };
+
+  const scheduleStickyRepost = (channel: any, cfg: any) => {
+    const channelId = channel?.id;
+    if (!channelId) return;
+    const existing = stickyTimers.get(channelId);
+    if (existing) clearTimeout(existing);
+    const delaySec = Math.min(300, Math.max(1, Number(cfg.cooldownSeconds) || 2));
+    const timer = setTimeout(() => {
+      stickyTimers.delete(channelId);
+      const latestCfg = getModulesConfig().sticky_message;
+      if (!latestCfg || latestCfg.enabled === false || latestCfg.channelId !== channelId) return;
+      repostStickyMessage(channel, latestCfg).catch(() => {});
+    }, delaySec * 1000);
+    stickyTimers.set(channelId, timer);
   };
 
   const getModulesConfig = () => {
@@ -1419,12 +1834,33 @@ async function startServer() {
         const rawLogChannelId = typeof mod.logChannelId === "string" ? mod.logChannelId.trim().slice(0, 64) : current[key].logChannelId;
         const channelId = key === "honeypot" ? (rawLogChannelId || rawChannelId) : rawChannelId;
         const logChannelId = key === "honeypot" ? (rawLogChannelId || rawChannelId) : rawLogChannelId;
+        const buttonUrl = typeof mod.buttonUrl === "string" ? mod.buttonUrl.trim().slice(0, 500) : "";
+        if (buttonUrl && !/^https?:\/\//i.test(buttonUrl)) {
+          return res.status(400).json({ success: false, error: `Invalid button URL in module "${key}".` });
+        }
         sanitized[key] = {
           enabled: typeof mod.enabled === "boolean" ? mod.enabled : current[key].enabled,
           channelId,
           watchChannelId: typeof mod.watchChannelId === "string" ? mod.watchChannelId.trim().slice(0, 64) : current[key].watchChannelId,
           logChannelId,
           roleId: typeof mod.roleId === "string" ? mod.roleId.trim().slice(0, 64) : current[key].roleId,
+          commandTrigger:
+            typeof mod.commandTrigger === "string"
+              ? mod.commandTrigger.trim().slice(0, 32)
+              : (current[key] as any).commandTrigger || "",
+          cooldownSeconds:
+            mod.cooldownSeconds !== undefined
+              ? Math.min(300, Math.max(0, Number(mod.cooldownSeconds) || 0))
+              : (current[key] as any).cooldownSeconds ?? 0,
+          replyInDm:
+            typeof mod.replyInDm === "boolean"
+              ? mod.replyInDm
+              : Boolean((current[key] as any).replyInDm),
+          deleteTrigger:
+            typeof mod.deleteTrigger === "boolean"
+              ? mod.deleteTrigger
+              : Boolean((current[key] as any).deleteTrigger),
+          buttonUrl,
           content: typeof mod.content === "string" ? mod.content.slice(0, 2000) : "",
           title: typeof mod.title === "string" ? mod.title.slice(0, 256) : "",
           description: typeof mod.description === "string" ? mod.description.slice(0, 4000) : "",
@@ -1831,6 +2267,65 @@ async function startServer() {
     });
   });
 
+  app.post("/api/reset", async (req, res) => {
+    try {
+      for (const file of [modulesFile, customModulesFile, profileFile]) {
+        try {
+          if (fs.existsSync(file)) {
+            fs.unlinkSync(file);
+          }
+        } catch {
+          // Continue resetting remaining files
+        }
+      }
+      monitorHistory.length = 0;
+      recordMonitorSample();
+      syncRandomStatusRotation(false, "");
+
+      const defaultModules = getModulesConfig();
+      const isOnline = Boolean(client && client.isReady() && client.user);
+      let nextProfile = {
+        username: "",
+        tag: "",
+        randomStatus: false,
+        randomStatusInterval: 30,
+        randomStatusUnit: "seconds" as StatusScheduleUnit,
+        avatarUrl: "",
+        bannerUrl: "",
+        description:
+          "Manage your Discord bot identity, automated embeds, server connections, and runtime status from one place.",
+      };
+      let liveBot = null;
+
+      if (isOnline) {
+        liveBot = await refreshBotInfo(true).catch(() => botInfo);
+        if (liveBot) {
+          nextProfile = {
+            username: liveBot.username || "",
+            tag: liveBot.tag ? `@${liveBot.tag}` : "",
+            randomStatus: false,
+            randomStatusInterval: 30,
+            randomStatusUnit: "seconds",
+            avatarUrl: liveBot.avatarUrl || "",
+            bannerUrl: liveBot.bannerUrl || "",
+            description: liveBot.description ?? "",
+          };
+        }
+      }
+
+      res.json({
+        success: true,
+        botOnline: isOnline,
+        bot: liveBot,
+        modules: defaultModules,
+        customModules: [],
+        profile: nextProfile,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || "Failed to reset dashboard data." });
+    }
+  });
+
   app.post("/api/send_verification", async (req, res) => {
     if (!client || !client.isReady()) {
       return res.status(400).json({ error: "Bot is not online yet." });
@@ -2021,6 +2516,88 @@ async function startServer() {
     } catch (err: any) {
       console.error(err);
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/trigger-boost", async (req, res) => {
+    if (!client || !client.isReady()) {
+      return res.status(400).json({ error: "Bot is not online yet." });
+    }
+    try {
+      const config = getModulesConfig().boost;
+      const channelId = config.channelId || DEFAULT_WELCOME_CHANNEL_ID;
+      if (!channelId) {
+        return res.status(400).json({ error: "Set a boost announcement channel first." });
+      }
+      const channel = await client.channels.fetch(channelId).catch(() => null);
+      if (!channel || !channel.isTextBased()) {
+        return res.status(400).json({ error: "Could not find boost announcement channel." });
+      }
+      const guild = (channel as any).guild;
+      const vars = {
+        userId: client.user?.id || "123456789",
+        userTag: client.user?.tag || "SampleBooster#0000",
+        username: client.user?.username || "SampleBooster",
+        serverName: guild?.name || "Your Server",
+        boostCount: guild?.premiumSubscriptionCount ?? 1,
+        boostTier: guild?.premiumTier ?? 0,
+      };
+      const payload = buildBuiltinModulePayload(config, client.user, client.user, vars, false);
+      await (channel as any).send(payload);
+      res.json({ success: true, message: "Boost test announcement sent." });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Failed to send boost test." });
+    }
+  });
+
+  app.post("/api/trigger-sticky", async (req, res) => {
+    if (!client || !client.isReady()) {
+      return res.status(400).json({ error: "Bot is not online yet." });
+    }
+    try {
+      const config = getModulesConfig().sticky_message;
+      if (!config.channelId) {
+        return res.status(400).json({ error: "Set a channel for the sticky message first." });
+      }
+      const channel = await client.channels.fetch(config.channelId).catch(() => null);
+      if (!channel || !channel.isTextBased()) {
+        return res.status(400).json({ error: "Could not find sticky message channel." });
+      }
+      await repostStickyMessage(channel, config);
+      res.json({ success: true, message: "Sticky message posted." });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Failed to post sticky message." });
+    }
+  });
+
+  app.post("/api/trigger-help-command", async (req, res) => {
+    if (!client || !client.isReady()) {
+      return res.status(400).json({ error: "Bot is not online yet." });
+    }
+    try {
+      const config = getModulesConfig().help_command;
+      const channelId = config.channelId || config.watchChannelId || DEFAULT_HELP_CHANNEL_ID;
+      if (!channelId) {
+        return res.status(400).json({ error: "Set a preview channel first." });
+      }
+      const channel = await client.channels.fetch(channelId).catch(() => null);
+      if (!channel || !channel.isTextBased()) {
+        return res.status(400).json({ error: "Could not find target channel." });
+      }
+      const guild = (channel as any).guild;
+      const vars = {
+        userId: client.user?.id || "123456789",
+        userTag: client.user?.tag || "SampleUser#0000",
+        username: client.user?.username || "SampleUser",
+        serverName: guild?.name || "Your Server",
+        boostCount: guild?.premiumSubscriptionCount ?? 0,
+        boostTier: guild?.premiumTier ?? 0,
+      };
+      const payload = buildBuiltinModulePayload(config, client.user, client.user, vars, true);
+      await (channel as any).send(payload);
+      res.json({ success: true, message: "Help command preview sent." });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Failed to send help preview." });
     }
   });
 

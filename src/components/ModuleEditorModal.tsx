@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { IconDeviceFloppy, IconLoader2, IconX } from '@tabler/icons-react';
 import { ColorPicker } from './ColorPicker';
+import { UiCheckbox, UiNumberInput, UiSelect } from './FormControls';
 import type { DiscordResource, ModuleConfig, ModuleKey } from '../types';
 
 interface ModuleEditorModalProps {
@@ -21,8 +22,11 @@ interface ModuleEditorModalProps {
 const SUPPORTS_BUTTON: Record<ModuleKey, boolean> = {
   verification: true,
   help: true,
+  help_command: true,
   production: true,
   welcome: false,
+  boost: false,
+  sticky_message: false,
   honeypot: false,
   member_joined_log: false,
   member_left_log: false,
@@ -60,12 +64,12 @@ function ResourceField({
     <div className="space-y-1.5">
       <label className="block text-xs font-medium text-[#c5cad3]">{label}</label>
       {resources.length > 0 && (
-        <select
+        <UiSelect
           value={hasMatch ? value : ''}
           onChange={(e) => {
             if (e.target.value) onChange(e.target.value);
           }}
-          className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm text-[#eceef2] focus:outline-none focus:border-[#5865f2] transition-colors cursor-pointer"
+          className="h-10 text-sm"
         >
           <option value="">
             {hasMatch ? 'Switch selection...' : `Pick a ${prefix === '#' ? 'channel' : 'role'}...`}
@@ -87,7 +91,7 @@ function ResourceField({
                   ))}
                 </optgroup>
               ))}
-        </select>
+        </UiSelect>
       )}
       <input
         type="text"
@@ -287,9 +291,127 @@ export function ModuleEditorModal({
               </div>
             )}
 
+            {moduleKey === 'boost' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-4 border-b border-[#25282f]">
+                <ResourceField
+                  label="Boost announcement channel"
+                  prefix="#"
+                  value={form.channelId || ''}
+                  resources={channels}
+                  placeholder="Channel ID"
+                  hint="Supports {{boost.count}}, {{boost.tier}}, <@{{user.id}}>, {{server.name}}."
+                  onChange={(val) => update('channelId', val)}
+                />
+                <ResourceField
+                  label="Booster bonus role (optional)"
+                  prefix="@"
+                  value={form.roleId || ''}
+                  resources={roles}
+                  placeholder="Role ID (leave blank for none)"
+                  hint="Automatically granted when a member boosts the server."
+                  onChange={(val) => update('roleId', val)}
+                />
+              </div>
+            )}
+
+            {moduleKey === 'sticky_message' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-4 border-b border-[#25282f]">
+                <ResourceField
+                  label="Channel to keep sticky message"
+                  prefix="#"
+                  value={form.channelId || ''}
+                  resources={channels}
+                  placeholder="Channel ID"
+                  hint="Whenever someone posts here, the previous sticky is removed and reposted at the bottom."
+                  onChange={(val) => update('channelId', val)}
+                />
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[#c5cad3]">
+                    Repost delay (seconds)
+                  </label>
+                  <UiNumberInput
+                    min={1}
+                    max={300}
+                    step={1}
+                    value={form.cooldownSeconds ?? 2}
+                    ariaLabel="Sticky repost delay in seconds"
+                    onChange={(next) => update('cooldownSeconds', next)}
+                  />
+                  <p className="text-[11px] text-[#7c838e] leading-snug">
+                    Wait time after chat activity before reposting (prevents spam during fast chats).
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {moduleKey === 'help_command' && (
+              <div className="space-y-4 pb-4 border-b border-[#25282f]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[#c5cad3]">
+                      Help command trigger
+                    </label>
+                    <input
+                      type="text"
+                      value={form.commandTrigger || ''}
+                      onChange={(e) => update('commandTrigger', e.target.value)}
+                      placeholder="!help"
+                      className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm font-mono text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
+                    />
+                    <p className="text-[11px] text-[#7c838e] leading-snug">
+                      Users type this command in Discord to receive the help message.
+                    </p>
+                  </div>
+                  <ResourceField
+                    label="Watch channel (optional)"
+                    prefix="#"
+                    value={form.watchChannelId || ''}
+                    resources={channels}
+                    placeholder="Blank = works in all channels"
+                    onChange={(val) => update('watchChannelId', val)}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <ResourceField
+                    label="Test / preview channel"
+                    prefix="#"
+                    value={form.channelId || ''}
+                    resources={channels}
+                    placeholder="Channel ID for Send preview"
+                    onChange={(val) => update('channelId', val)}
+                  />
+                  <ResourceField
+                    label="Required role (optional)"
+                    prefix="@"
+                    value={form.roleId || ''}
+                    resources={roles}
+                    placeholder="Blank = everyone can use"
+                    onChange={(val) => update('roleId', val)}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <UiCheckbox
+                    checked={Boolean(form.replyInDm)}
+                    onChange={(next) => update('replyInDm', next)}
+                    label="Send help in DM"
+                    description="Falls back to channel if DMs are closed"
+                  />
+                  <UiCheckbox
+                    checked={Boolean(form.deleteTrigger)}
+                    onChange={(next) => update('deleteTrigger', next)}
+                    label="Delete command message"
+                    description="Removes the user's trigger message"
+                  />
+                </div>
+              </div>
+            )}
+
             {moduleKey !== 'honeypot' &&
               moduleKey !== 'verification' &&
-              moduleKey !== 'member_joined_log' && (
+              moduleKey !== 'member_joined_log' &&
+              moduleKey !== 'boost' &&
+              moduleKey !== 'sticky_message' &&
+              moduleKey !== 'help_command' && (
                 <div className="pb-4 border-b border-[#25282f]">
                   <ResourceField
                     label="Target channel"
@@ -408,17 +530,35 @@ export function ModuleEditorModal({
             </div>
 
             {showButton && (
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[#c5cad3]">
-                  Action button label
-                </label>
-                <input
-                  type="text"
-                  value={form.buttonLabel || ''}
-                  onChange={(e) => update('buttonLabel', e.target.value)}
-                  placeholder="e.g. Start Verification"
-                  className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[#c5cad3]">
+                    {moduleKey === 'help_command' ? 'Optional link button label' : 'Action button label'}
+                  </label>
+                  <input
+                    type="text"
+                    value={form.buttonLabel || ''}
+                    onChange={(e) => update('buttonLabel', e.target.value)}
+                    placeholder={
+                      moduleKey === 'help_command' ? 'e.g. Support Server' : 'e.g. Start Verification'
+                    }
+                    className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
+                  />
+                </div>
+                {moduleKey === 'help_command' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[#c5cad3]">
+                      Link button URL
+                    </label>
+                    <input
+                      type="text"
+                      value={form.buttonUrl || ''}
+                      onChange={(e) => update('buttonUrl', e.target.value)}
+                      placeholder="https://..."
+                      className="w-full h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3 text-sm font-mono text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
