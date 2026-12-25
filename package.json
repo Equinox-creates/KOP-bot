@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
-    "build:pages": "vite build --base=./",
+    "build:pages": "vite build --base=./ --outDir=docs --emptyOutDir && node -e \"const fs=require('fs');fs.writeFileSync('docs/.nojekyll','');fs.copyFileSync('docs/index.html','docs/404.html');\"",
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

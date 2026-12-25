@@ -44,6 +44,7 @@ import { MediaModal } from './components/MediaModal';
 import { ModuleEditorModal } from './components/ModuleEditorModal';
 import { MonitorCharts } from './components/MonitorCharts';
 import { WikiView } from './components/WikiView';
+import { apiFetch } from './lib/staticApiFallback';
 import type {
   CustomModule,
   DiscordResource,
@@ -309,7 +310,7 @@ export default function App() {
   const fetchGuilds = useCallback(async () => {
     setGuildsLoading(true);
     try {
-      const res = await fetch('/api/guilds');
+      const res = await apiFetch('/api/guilds');
       const json = await res.json();
       if (json.success && Array.isArray(json.guilds)) {
         setGuilds(json.guilds);
@@ -325,7 +326,7 @@ export default function App() {
 
   const fetchGuildResources = useCallback(async () => {
     try {
-      const res = await fetch('/api/guilds/resources');
+      const res = await apiFetch('/api/guilds/resources');
       const json = await res.json();
       if (json.success) {
         setChannels(Array.isArray(json.channels) ? json.channels : []);
@@ -340,9 +341,9 @@ export default function App() {
     const loadInit = async () => {
       try {
         const [profileRes, modulesRes, customRes] = await Promise.all([
-          fetch('/api/profile'),
-          fetch('/api/modules'),
-          fetch('/api/custom-modules'),
+          apiFetch('/api/profile'),
+          apiFetch('/api/modules'),
+          apiFetch('/api/custom-modules'),
         ]);
         const profileJson = await profileRes.json();
         const modulesJson = await modulesRes.json();
@@ -391,8 +392,8 @@ export default function App() {
     const fetchStatus = async () => {
       try {
         const [resStatus, resMonitor] = await Promise.all([
-          fetch('/api/status'),
-          fetch('/api/monitor'),
+          apiFetch('/api/status'),
+          apiFetch('/api/monitor'),
         ]);
         const json: ServerData = await resStatus.json();
         const monitorJson: MonitorData = await resMonitor.json();
@@ -515,12 +516,12 @@ export default function App() {
     triggerHaptic(45);
     setToggling(true);
     try {
-      await fetch('/api/bot/toggle', {
+      await apiFetch('/api/bot/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action }),
       });
-      const res = await fetch('/api/status');
+      const res = await apiFetch('/api/status');
       const json: ServerData = await res.json();
       setData(json);
       showToast('info', action === 'start' ? 'Starting bot connection.' : 'Bot stopped.');
@@ -542,7 +543,7 @@ export default function App() {
 
   const handleLeaveGuild = async (guildId: string, guildName: string) => {
     try {
-      const res = await fetch(`/api/guilds/${guildId}/leave`, { method: 'POST' });
+      const res = await apiFetch(`/api/guilds/${guildId}/leave`, { method: 'POST' });
       const json = await res.json();
       if (res.ok && json.success) {
         showToast('success', `Removed bot from ${guildName}.`);
@@ -558,7 +559,7 @@ export default function App() {
   const saveProfile = async () => {
     setIsSavingProfile(true);
     try {
-      const res = await fetch('/api/profile', {
+      const res = await apiFetch('/api/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(editForm),
@@ -613,7 +614,7 @@ export default function App() {
   const syncFromDiscord = async () => {
     setIsSyncingProfile(true);
     try {
-      const res = await fetch('/api/profile/sync', { method: 'POST' });
+      const res = await apiFetch('/api/profile/sync', { method: 'POST' });
       const json = await res.json();
       if (res.ok && json.success && json.data) {
         const synced: ProfileData = {
@@ -666,7 +667,7 @@ export default function App() {
         ...modulesConfig,
         [activeModuleEdit]: editModuleForm,
       };
-      const res = await fetch('/api/modules', {
+      const res = await apiFetch('/api/modules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextConfig),
@@ -691,7 +692,7 @@ export default function App() {
     if (!mod.triggerEndpoint) return;
     setTriggeringKey(mod.key);
     try {
-      const res = await fetch(mod.triggerEndpoint, { method: mod.triggerMethod || 'POST' });
+      const res = await apiFetch(mod.triggerEndpoint, { method: mod.triggerMethod || 'POST' });
       const json = await res.json();
       if (res.ok && json.success) {
         showToast('success', json.message || `${mod.title} sent.`);
@@ -726,7 +727,7 @@ export default function App() {
     try {
       const url = isNew ? '/api/custom-modules' : `/api/custom-modules/${mod.id}`;
       const method = isNew ? 'POST' : 'PUT';
-      const res = await fetch(url, {
+      const res = await apiFetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(mod),
@@ -749,7 +750,7 @@ export default function App() {
 
   const deleteCustomModule = async (mod: CustomModule) => {
     try {
-      const res = await fetch(`/api/custom-modules/${mod.id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/custom-modules/${mod.id}`, { method: 'DELETE' });
       const json = await res.json();
       if (res.ok && json.success && Array.isArray(json.data)) {
         setCustomModules(json.data);
@@ -766,7 +767,7 @@ export default function App() {
   const triggerCustomModule = async (mod: CustomModule) => {
     setTriggeringCustomId(mod.id);
     try {
-      const res = await fetch(`/api/custom-modules/${mod.id}/trigger`, { method: 'POST' });
+      const res = await apiFetch(`/api/custom-modules/${mod.id}/trigger`, { method: 'POST' });
       const json = await res.json();
       if (res.ok && json.success) {
         showToast('success', json.message || `Sent "${mod.name}".`);
@@ -783,7 +784,7 @@ export default function App() {
   const handleResetDashboard = async () => {
     setIsResetting(true);
     try {
-      const res = await fetch('/api/reset', { method: 'POST' });
+      const res = await apiFetch('/api/reset', { method: 'POST' });
       const json = await res.json();
       if (res.ok && json.success) {
         if (json.modules) {
