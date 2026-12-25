@@ -127,6 +127,50 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
+  // Allow dashboard hosted on GitHub Pages (or ALLOWED_ORIGIN) to talk to /api/*
+  const extraOrigins = (process.env.ALLOWED_ORIGIN || "")
+    .split(",")
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  app.use("/api", (req, res, next) => {
+    const origin = (req.headers.origin || "").replace(/\/+$/, "");
+    let allowed = false;
+    if (origin) {
+      try {
+        const parsed = new URL(origin);
+        if (
+          (parsed.protocol === "https:" && parsed.hostname.endsWith(".github.io")) ||
+          parsed.hostname === "localhost" ||
+          parsed.hostname === "127.0.0.1" ||
+          extraOrigins.includes(origin)
+        ) {
+          allowed = true;
+        }
+      } catch {
+        allowed = false;
+      }
+    }
+    if (allowed) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    }
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(allowed ? 204 : 403);
+    }
+    next();
+  });
+
+  app.get("/api/health", (_req, res) => {
+    res.json({
+      ok: true,
+      botOnline: Boolean(client && client.isReady()),
+      uptime: Math.floor(process.uptime()),
+    });
+  });
+
   // --- Bot State ---
   let botStatus = "Waiting for Token...";
   let botInfo: {
@@ -1156,6 +1200,7 @@ async function startServer() {
       clearInterval(randomStatusTimer);
       randomStatusTimer = null;
     }
+    nextStatusChangeAt = null;
     if (client) {
       client.destroy();
       client = null;
@@ -1205,6 +1250,8 @@ async function startServer() {
   ];
   let randomStatusTimer: ReturnType<typeof setInterval> | null = null;
   let lastRandomStatus = "";
+  let currentCustomStatus = "";
+  let nextStatusChangeAt: number | null = null;
 
   const pickRandomStatus = () => {
     const candidates = RANDOM_STATUS_POOL.filter((s) => s !== lastRandomStatus);
@@ -1216,8 +1263,11 @@ async function startServer() {
   const setBotCustomStatus = (text: string) => {
     if (!client || !client.isReady() || !client.user) return;
     const cleaned = text.replace(/^@/, "").trim();
+    currentCustomStatus = cleaned;
     client.user.setPresence({
-      activities: cleaned ? [{ name: cleaned, type: ActivityType.Custom }] : [],
+      activities: cleaned
+        ? [{ name: cleaned, state: cleaned, type: ActivityType.Custom }]
+        : [],
       status: "online",
     });
   };
@@ -1244,6 +1294,19 @@ async function startServer() {
     return { interval, unit, ms };
   };
 
+  const persistRotatedStatus = (statusText: string) => {
+    try {
+      const saved = readSavedProfile();
+      if (!saved || !saved.randomStatus) return;
+      fs.writeFileSync(
+        profileFile,
+        JSON.stringify({ ...saved, tag: statusText, _pendingSync: false }, null, 2)
+      );
+    } catch {
+      // Non-fatal persistence error
+    }
+  };
+
   const syncRandomStatusRotation = (
     enabled: boolean,
     manualTag = "",
@@ -1254,14 +1317,23 @@ async function startServer() {
       clearInterval(randomStatusTimer);
       randomStatusTimer = null;
     }
+    nextStatusChangeAt = null;
     if (!client || !client.isReady() || !client.user) return;
     if (enabled) {
       const { ms } = sanitizeStatusSchedule(rawInterval, rawUnit);
       const next = pickRandomStatus();
       setBotCustomStatus(next);
+      persistRotatedStatus(next);
+      nextStatusChangeAt = Date.now() + ms;
       randomStatusTimer = setInterval(() => {
-        if (!client || !client.isReady() || !client.user) return;
-        setBotCustomStatus(pickRandomStatus());
+        if (!client || !client.isReady() || !client.user) {
+          nextStatusChangeAt = null;
+          return;
+        }
+        const rotated = pickRandomStatus();
+        setBotCustomStatus(rotated);
+        persistRotatedStatus(rotated);
+        nextStatusChangeAt = Date.now() + ms;
       }, ms);
       return next;
     }
@@ -1285,7 +1357,14 @@ async function startServer() {
           pendingSync: false,
           data: {
             username: live?.username || saved.username || "",
-            tag: typeof saved.tag === "string" ? saved.tag : (live?.tag ? `@${live.tag}` : ""),
+            tag:
+              saved.randomStatus && currentCustomStatus
+                ? currentCustomStatus
+                : typeof saved.tag === "string"
+                  ? saved.tag
+                  : live?.tag
+                    ? `@${live.tag}`
+                    : "",
             randomStatus: Boolean(saved.randomStatus),
             randomStatusInterval: savedSchedule.interval,
             randomStatusUnit: savedSchedule.unit,
@@ -1440,6 +1519,7 @@ async function startServer() {
           requested.tag !== (previous.tag || "") ||
           requested.randomStatus !== Boolean(previous.randomStatus) ||
           (requested.randomStatus && scheduleChanged) ||
+          (requested.randomStatus && !randomStatusTimer) ||
           Boolean(previous._pendingSync)
         ) {
           try {
@@ -2209,6 +2289,8 @@ async function startServer() {
       hasToken: !!token,
       clientId: botInfo?.id || process.env.DISCORD_CLIENT_ID || "",
       appUrl: process.env.APP_URL || "",
+      currentStatus: currentCustomStatus || "",
+      nextStatusChangeAt,
       envStatus: {
         DISCORD_BOT_TOKEN: !!process.env.DISCORD_BOT_TOKEN,
         APP_URL: !!process.env.APP_URL,

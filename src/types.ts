@@ -24,6 +24,9 @@ export interface ServerData {
   hasToken: boolean;
   clientId?: string;
   appUrl: string;
+  currentStatus?: string;
+  nextStatusChangeAt?: number | null;
+  staticPreview?: boolean;
   envStatus?: EnvStatus;
 }
 

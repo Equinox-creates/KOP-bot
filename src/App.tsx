@@ -44,7 +44,12 @@ import { MediaModal } from './components/MediaModal';
 import { ModuleEditorModal } from './components/ModuleEditorModal';
 import { MonitorCharts } from './components/MonitorCharts';
 import { WikiView } from './components/WikiView';
-import { apiFetch } from './lib/staticApiFallback';
+import {
+  apiFetch,
+  getSavedBackendUrl,
+  isStaticHost,
+  setSavedBackendUrl,
+} from './lib/staticApiFallback';
 import type {
   CustomModule,
   DiscordResource,
@@ -250,6 +255,7 @@ export default function App() {
   const [isSyncingProfile, setIsSyncingProfile] = useState(false);
   const [isProfileLoaded, setIsProfileLoaded] = useState(false);
   const [pendingOfflineSync, setPendingOfflineSync] = useState(false);
+  const [statusClock, setStatusClock] = useState(() => Date.now());
   const profileRef = useRef<ProfileData>(DEFAULT_PROFILE);
   const editFormRef = useRef<ProfileData>(DEFAULT_PROFILE);
   useEffect(() => {
@@ -284,6 +290,9 @@ export default function App() {
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [showOfflineDialog, setShowOfflineDialog] = useState(false);
+  const [savedBackendUrl, setSavedBackendUrlState] = useState(() => getSavedBackendUrl());
+  const [backendUrlInput, setBackendUrlInput] = useState(() => getSavedBackendUrl());
+  const [connectingServer, setConnectingServer] = useState(false);
 
   // Feedback
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -402,42 +411,57 @@ export default function App() {
           setMonitorData(monitorJson);
         }
 
+        const prev = profileRef.current;
+        const currentEdit = editFormRef.current;
+        if (prev.randomStatus && json.currentStatus && json.currentStatus !== prev.tag) {
+          const updatedProfile: ProfileData = { ...prev, tag: json.currentStatus };
+          setProfileData(updatedProfile);
+          if (currentEdit.randomStatus) {
+            setEditForm((cur) =>
+              cur.randomStatus ? { ...cur, tag: json.currentStatus! } : cur
+            );
+          }
+        }
+
         if (json.bot && !pendingOfflineSync) {
-          const prev = profileRef.current;
-          const currentEdit = editFormRef.current;
+          const latestPrev = profileRef.current;
+          const nextTag =
+            latestPrev.randomStatus && json.currentStatus
+              ? json.currentStatus
+              : latestPrev.tag || (json.bot.tag ? `@${json.bot.tag}` : '');
           const next: ProfileData = {
-            username: json.bot.username || prev.username,
-            tag: prev.tag || (json.bot.tag ? `@${json.bot.tag}` : ''),
-            randomStatus: Boolean(prev.randomStatus),
-            randomStatusInterval: prev.randomStatusInterval ?? 30,
-            randomStatusUnit: prev.randomStatusUnit ?? 'seconds',
+            username: json.bot.username || latestPrev.username,
+            tag: nextTag,
+            randomStatus: Boolean(latestPrev.randomStatus),
+            randomStatusInterval: latestPrev.randomStatusInterval ?? 30,
+            randomStatusUnit: latestPrev.randomStatusUnit ?? 'seconds',
             avatarUrl: json.bot.avatarUrl || '',
             bannerUrl: json.bot.bannerUrl || '',
             description:
-              json.bot.description !== undefined ? json.bot.description : prev.description,
+              json.bot.description !== undefined ? json.bot.description : latestPrev.description,
           };
           const changed =
-            next.username !== prev.username ||
-            next.tag !== prev.tag ||
-            Boolean(next.randomStatus) !== Boolean(prev.randomStatus) ||
-            (next.randomStatusInterval ?? 30) !== (prev.randomStatusInterval ?? 30) ||
-            (next.randomStatusUnit ?? 'seconds') !== (prev.randomStatusUnit ?? 'seconds') ||
-            next.avatarUrl !== prev.avatarUrl ||
-            next.bannerUrl !== prev.bannerUrl ||
-            next.description !== prev.description;
+            next.username !== latestPrev.username ||
+            next.tag !== latestPrev.tag ||
+            Boolean(next.randomStatus) !== Boolean(latestPrev.randomStatus) ||
+            (next.randomStatusInterval ?? 30) !== (latestPrev.randomStatusInterval ?? 30) ||
+            (next.randomStatusUnit ?? 'seconds') !== (latestPrev.randomStatusUnit ?? 'seconds') ||
+            next.avatarUrl !== latestPrev.avatarUrl ||
+            next.bannerUrl !== latestPrev.bannerUrl ||
+            next.description !== latestPrev.description;
           if (changed) {
             const isClean =
-              currentEdit.username === prev.username &&
-              currentEdit.tag === prev.tag &&
-              Boolean(currentEdit.randomStatus) === Boolean(prev.randomStatus) &&
-              (currentEdit.randomStatusInterval ?? 30) === (prev.randomStatusInterval ?? 30) &&
-              (currentEdit.randomStatusUnit ?? 'seconds') === (prev.randomStatusUnit ?? 'seconds') &&
-              currentEdit.avatarUrl === prev.avatarUrl &&
-              currentEdit.bannerUrl === prev.bannerUrl &&
-              currentEdit.description === prev.description;
+              currentEdit.username === latestPrev.username &&
+              currentEdit.tag === latestPrev.tag &&
+              Boolean(currentEdit.randomStatus) === Boolean(latestPrev.randomStatus) &&
+              (currentEdit.randomStatusInterval ?? 30) === (latestPrev.randomStatusInterval ?? 30) &&
+              (currentEdit.randomStatusUnit ?? 'seconds') === (latestPrev.randomStatusUnit ?? 'seconds') &&
+              currentEdit.avatarUrl === latestPrev.avatarUrl &&
+              currentEdit.bannerUrl === latestPrev.bannerUrl &&
+              currentEdit.description === latestPrev.description;
             setProfileData(next);
-            if (isClean) {
-              setEditForm(next);
+            if (isClean || (latestPrev.randomStatus && currentEdit.randomStatus && next.tag !== latestPrev.tag)) {
+              setEditForm((cur) => (isClean ? next : { ...cur, tag: next.tag }));
             }
           }
         }
@@ -452,6 +476,42 @@ export default function App() {
     const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
   }, [pendingOfflineSync]);
+
+  useEffect(() => {
+    const nextAt = data?.nextStatusChangeAt;
+    if (!nextAt || !profileData.randomStatus) return;
+    const msUntil = nextAt - Date.now();
+    if (msUntil <= 0) return;
+    const timeout = setTimeout(async () => {
+      try {
+        const res = await apiFetch('/api/status');
+        const json: ServerData = await res.json();
+        setData(json);
+        if (json.currentStatus && profileRef.current.randomStatus) {
+          setProfileData((prev) =>
+            prev.randomStatus && prev.tag !== json.currentStatus
+              ? { ...prev, tag: json.currentStatus! }
+              : prev
+          );
+          setEditForm((cur) =>
+            cur.randomStatus && cur.tag !== json.currentStatus
+              ? { ...cur, tag: json.currentStatus! }
+              : cur
+          );
+        }
+      } catch {
+        // Next 5s poll will refresh
+      }
+    }, Math.min(msUntil + 400, 2_147_000_000));
+    return () => clearTimeout(timeout);
+  }, [data?.nextStatusChangeAt, profileData.randomStatus]);
+
+  useEffect(() => {
+    if (activeTab !== 'general' || !profileData.randomStatus || !data?.nextStatusChangeAt) return;
+    setStatusClock(Date.now());
+    const tick = setInterval(() => setStatusClock(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [activeTab, profileData.randomStatus, data?.nextStatusChangeAt]);
 
   useEffect(() => {
     const locked = Boolean(
@@ -835,6 +895,96 @@ export default function App() {
     }
   };
 
+  const reloadAllFromBackend = async () => {
+    const [statusRes, monitorRes, profileRes, modulesRes, customRes] = await Promise.all([
+      apiFetch('/api/status'),
+      apiFetch('/api/monitor'),
+      apiFetch('/api/profile'),
+      apiFetch('/api/modules'),
+      apiFetch('/api/custom-modules'),
+    ]);
+    const statusJson: ServerData = await statusRes.json();
+    const monitorJson: MonitorData = await monitorRes.json();
+    const profileJson = await profileRes.json();
+    const modulesJson = await modulesRes.json();
+    const customJson = await customRes.json();
+    setData(statusJson);
+    if (monitorJson.success) setMonitorData(monitorJson);
+    if (profileJson.success && profileJson.data) {
+      const merged: ProfileData = {
+        username: profileJson.data.username || '',
+        tag: profileJson.data.tag || '',
+        randomStatus: Boolean(profileJson.data.randomStatus),
+        randomStatusInterval:
+          typeof profileJson.data.randomStatusInterval === 'number'
+            ? profileJson.data.randomStatusInterval
+            : 30,
+        randomStatusUnit:
+          profileJson.data.randomStatusUnit === 'minutes' ||
+          profileJson.data.randomStatusUnit === 'hours'
+            ? profileJson.data.randomStatusUnit
+            : 'seconds',
+        avatarUrl: profileJson.data.avatarUrl || '',
+        bannerUrl: profileJson.data.bannerUrl || '',
+        description:
+          typeof profileJson.data.description === 'string'
+            ? profileJson.data.description
+            : DEFAULT_PROFILE.description,
+      };
+      setPendingOfflineSync(Boolean(profileJson.pendingSync));
+      setProfileData(merged);
+      setEditForm(merged);
+    }
+    if (modulesJson.success && modulesJson.data) setModulesConfig(modulesJson.data);
+    if (customJson.success && Array.isArray(customJson.data)) setCustomModules(customJson.data);
+    return statusJson;
+  };
+
+  const handleConnectBackend = async () => {
+    const saved = setSavedBackendUrl(backendUrlInput);
+    if (!saved.ok) {
+      showToast('error', saved.error || 'Invalid server URL.');
+      return;
+    }
+    setConnectingServer(true);
+    try {
+      setSavedBackendUrlState(saved.url);
+      setBackendUrlInput(saved.url);
+      const statusJson = await reloadAllFromBackend();
+      if (!saved.url) {
+        showToast('info', 'Disconnected from remote server.');
+      } else if (statusJson.staticPreview) {
+        showToast(
+          'error',
+          'Could not reach that server yet. Make sure Render is awake and deployed with this latest code.'
+        );
+      } else {
+        showToast(
+          'success',
+          statusJson.bot
+            ? `Connected live to ${statusJson.bot.username || 'bot server'}.`
+            : 'Connected to backend server.'
+        );
+      }
+    } catch {
+      showToast('error', 'Could not connect to that server URL.');
+    } finally {
+      setConnectingServer(false);
+    }
+  };
+
+  const handleDisconnectBackend = async () => {
+    setSavedBackendUrl('');
+    setSavedBackendUrlState('');
+    setBackendUrlInput('');
+    try {
+      await reloadAllFromBackend();
+    } catch {
+      // Fallback already reset
+    }
+    showToast('info', 'Disconnected from remote server.');
+  };
+
   const botOnline = Boolean(data?.bot);
   const displayAvatar = !pendingOfflineSync && data?.bot ? data.bot.avatarUrl || '' : profileData.avatarUrl || data?.bot?.avatarUrl || '';
   const displayBanner = !pendingOfflineSync && data?.bot ? data.bot.bannerUrl || '' : profileData.bannerUrl || data?.bot?.bannerUrl || '';
@@ -975,8 +1125,19 @@ export default function App() {
               <div className="flex items-center gap-2.5 text-sm text-[#f0b232]">
                 <IconAlertCircle size={16} stroke={1.75} className="shrink-0" />
                 <span>
-                  Set <code className="font-mono text-xs text-[#eceef2]">DISCORD_BOT_TOKEN</code> in
-                  Secrets or your environment to bring the bot online.
+                  {data?.staticPreview ? (
+                    <>
+                      {savedBackendUrl
+                        ? 'Could not reach your live server right now. Check that it is awake and deployed.'
+                        : 'Static preview mode — connect your Render server URL to control the live bot from GitHub Pages.'}
+                    </>
+                  ) : (
+                    <>
+                      Set{' '}
+                      <code className="font-mono text-xs text-[#eceef2]">DISCORD_BOT_TOKEN</code> in
+                      Secrets or your environment to bring the bot online.
+                    </>
+                  )}
                 </span>
               </div>
               <button
@@ -984,7 +1145,7 @@ export default function App() {
                 onClick={() => handleTabClick('setup')}
                 className="text-xs font-medium text-[#eceef2] hover:text-white inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                Open configuration
+                {data?.staticPreview ? 'Connect server' : 'Open configuration'}
                 <IconArrowRight size={14} stroke={1.75} />
               </button>
             </div>
@@ -1258,8 +1419,27 @@ export default function App() {
                     <option value="hours">Hours</option>
                   </UiSelect>
                 </div>
-                <p className="text-[11px] text-[#6d737c]">
-                  Minimum 10 seconds, maximum 24 hours.
+                <p className="text-[11px] text-[#6d737c] tabular-nums">
+                  {(() => {
+                    const nextAt = data?.nextStatusChangeAt;
+                    if (profileData.randomStatus && editForm.randomStatus && nextAt) {
+                      const remaining = Math.max(0, Math.ceil((nextAt - statusClock) / 1000));
+                      if (remaining >= 3600) {
+                        const h = Math.floor(remaining / 3600);
+                        const m = Math.floor((remaining % 3600) / 60);
+                        return `Active · Next change in ${h}h ${m}m`;
+                      }
+                      if (remaining >= 60) {
+                        const m = Math.floor(remaining / 60);
+                        const s = remaining % 60;
+                        return `Active · Next change in ${m}m ${s}s`;
+                      }
+                      return remaining > 0
+                        ? `Active · Next change in ${remaining}s`
+                        : 'Updating status...';
+                    }
+                    return 'Minimum 10 seconds, maximum 24 hours. Click Save changes to apply.';
+                  })()}
                 </p>
               </div>
             )}
@@ -1643,6 +1823,63 @@ export default function App() {
           Environment variables and Discord gateway intents.
         </p>
       </header>
+
+      {/* Live Bot Server Connection (shown on GitHub Pages / static preview or when linked) */}
+      {(isStaticHost() || data?.staticPreview || savedBackendUrl) && (
+        <section className="rounded-2xl bg-[#16181c] border border-[#25282f] p-6 space-y-4">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="space-y-1 min-w-0">
+              <h3 className="text-sm font-semibold text-[#eceef2]">Live bot server</h3>
+              <p className="text-xs text-[#7c838e] leading-relaxed max-w-xl">
+                Paste your Render server URL (for example{' '}
+                <code className="font-mono text-[#c5cad3]">https://your-bot.onrender.com</code>) so
+                this page connects directly to your live Discord bot. Your token stays private on
+                Render.
+              </p>
+            </div>
+            <span
+              className={`text-xs font-medium shrink-0 whitespace-nowrap ${
+                savedBackendUrl && !data?.staticPreview ? 'text-[#23a55a]' : 'text-[#949ba4]'
+              }`}
+            >
+              {savedBackendUrl && !data?.staticPreview
+                ? 'Connected'
+                : savedBackendUrl
+                  ? 'Unreachable'
+                  : 'Preview mode'}
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="url"
+              value={backendUrlInput}
+              onChange={(e) => setBackendUrlInput(e.target.value)}
+              placeholder="https://your-bot.onrender.com"
+              className="flex-1 min-w-0 h-10 bg-[#111215] border border-[#2c303a] rounded-lg px-3.5 text-sm font-mono text-[#eceef2] placeholder:text-[#5c626d] focus:outline-none focus:border-[#5865f2] transition-colors"
+            />
+            <button
+              type="button"
+              disabled={connectingServer}
+              onClick={handleConnectBackend}
+              className="h-10 px-4 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+            >
+              {connectingServer && <IconLoader2 size={14} stroke={1.75} className="animate-spin" />}
+              {connectingServer ? 'Connecting...' : 'Save & connect'}
+            </button>
+            {savedBackendUrl && (
+              <button
+                type="button"
+                disabled={connectingServer}
+                onClick={handleDisconnectBackend}
+                className="h-10 px-3.5 rounded-lg bg-[#23262d] hover:bg-[#2d313a] text-[#d5d9e0] text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Environment Variables Status (no secret values ever exposed) */}
       <section className="rounded-2xl bg-[#16181c] border border-[#25282f] overflow-hidden">

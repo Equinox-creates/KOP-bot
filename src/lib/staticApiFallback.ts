@@ -292,16 +292,59 @@ function loadCustomModules(): CustomModule[] {
   return Array.isArray(saved) ? (saved as CustomModule[]) : [];
 }
 
+const STATIC_STATUS_POOL = [
+  'Watching over the server',
+  'Guarding Kingdom of Powers',
+  'Listening for commands',
+  'Keeping spam out',
+  'Checking verification',
+  'Moderating channels',
+  'Ready to assist',
+  'Online and protecting KOP',
+];
+
+let staticLastRotatedAt = 0;
+
+function getStaticScheduleMs(profile: ProfileData): number {
+  const unit = profile.randomStatusUnit ?? 'seconds';
+  const raw = typeof profile.randomStatusInterval === 'number' ? profile.randomStatusInterval : 30;
+  const min = unit === 'seconds' ? 10 : 1;
+  const max = unit === 'hours' ? 24 : unit === 'minutes' ? 1440 : 3600;
+  const interval = Math.min(max, Math.max(min, Math.floor(raw)));
+  const mult = unit === 'hours' ? 3_600_000 : unit === 'minutes' ? 60_000 : 1_000;
+  return Math.min(86_400_000, Math.max(10_000, interval * mult));
+}
+
 function handleStaticApiRequest(pathname: string, init?: RequestInit): Response {
   const method = (init?.method || 'GET').toUpperCase();
 
   if (pathname === '/api/status') {
+    const profile = loadProfile();
+    let currentStatus = profile.tag || '';
+    let nextStatusChangeAt: number | null = null;
+    if (profile.randomStatus) {
+      const ms = getStaticScheduleMs(profile);
+      const now = Date.now();
+      if (!staticLastRotatedAt) {
+        staticLastRotatedAt = now;
+      }
+      if (now - staticLastRotatedAt >= ms) {
+        const pool = STATIC_STATUS_POOL.filter((s) => s !== currentStatus);
+        currentStatus = pool[Math.floor(Math.random() * pool.length)] || STATIC_STATUS_POOL[0];
+        staticLastRotatedAt = now;
+        writeStorage(STORAGE_KEYS.profile, { ...profile, tag: currentStatus });
+      }
+      nextStatusChangeAt = staticLastRotatedAt + ms;
+    }
     return jsonResponse({
       status: 'Offline',
       hasToken: false,
       bot: null,
       clientId: '',
       appUrl: window.location.origin,
+      currentStatus,
+      nextStatusChangeAt,
+      staticPreview: true,
       envStatus: {
         DISCORD_BOT_TOKEN: false,
         APP_URL: false,
@@ -354,6 +397,11 @@ function handleStaticApiRequest(pathname: string, init?: RequestInit): Response 
       bannerUrl: typeof body.bannerUrl === 'string' ? body.bannerUrl.trim() : '',
       description: typeof body.description === 'string' ? body.description.slice(0, 400) : '',
     };
+    if (next.randomStatus) {
+      staticLastRotatedAt = Date.now();
+    } else {
+      staticLastRotatedAt = 0;
+    }
     writeStorage(STORAGE_KEYS.profile, next);
     return jsonResponse({
       success: true,
@@ -453,11 +501,66 @@ function handleStaticApiRequest(pathname: string, init?: RequestInit): Response 
   );
 }
 
+const BACKEND_URL_KEY = 'kop_backend_url_v1';
+
+export function isStaticHost(): boolean {
+  return typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
+}
+
+export function normalizeBackendUrl(raw: string): string | null {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+export function getSavedBackendUrl(): string {
+  try {
+    return window.localStorage.getItem(BACKEND_URL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedBackendUrl(raw: string): { ok: boolean; url: string; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    try {
+      window.localStorage.removeItem(BACKEND_URL_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    staticMode = isStaticHost();
+    return { ok: true, url: '' };
+  }
+  const normalized = normalizeBackendUrl(trimmed);
+  if (!normalized) {
+    return {
+      ok: false,
+      url: '',
+      error: 'Enter a valid https:// or http:// server URL (for example https://your-bot.onrender.com).',
+    };
+  }
+  try {
+    window.localStorage.setItem(BACKEND_URL_KEY, normalized);
+  } catch {
+    // Ignore storage error
+  }
+  staticMode = false;
+  return { ok: true, url: normalized };
+}
+
 let staticMode: boolean | null = null;
 
 function isStaticMode(): boolean {
+  if (getSavedBackendUrl()) return false;
   if (staticMode !== null) return staticMode;
-  staticMode = typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
+  staticMode = isStaticHost();
   return staticMode;
 }
 
@@ -468,10 +571,12 @@ export async function apiFetch(
   const rawUrl = typeof input === 'string' ? input : input.toString();
 
   let pathname = '';
+  let search = '';
   try {
     const parsed = new URL(rawUrl, window.location.origin);
     if (parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/')) {
       pathname = parsed.pathname;
+      search = parsed.search;
     }
   } catch {
     pathname = '';
@@ -479,6 +584,21 @@ export async function apiFetch(
 
   if (!pathname) {
     return window.fetch(input, init);
+  }
+
+  const remoteBase = getSavedBackendUrl();
+  if (remoteBase) {
+    try {
+      const target = `${remoteBase}${pathname}${search}`;
+      const res = await window.fetch(target, { ...init, mode: 'cors' });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 && !contentType.includes('application/json')) {
+        return handleStaticApiRequest(pathname, init);
+      }
+      return res;
+    } catch {
+      return handleStaticApiRequest(pathname, init);
+    }
   }
 
   if (isStaticMode()) {
