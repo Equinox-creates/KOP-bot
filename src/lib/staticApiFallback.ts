@@ -501,67 +501,10 @@ function handleStaticApiRequest(pathname: string, init?: RequestInit): Response 
   );
 }
 
-const BACKEND_URL_KEY = 'kop_backend_url_v1';
+export const DEFAULT_BACKEND_URL = 'https://kop-bot-8goz.onrender.com';
 
 export function isStaticHost(): boolean {
   return typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
-}
-
-export function normalizeBackendUrl(raw: string): string | null {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
-  } catch {
-    return null;
-  }
-}
-
-export function getSavedBackendUrl(): string {
-  try {
-    return window.localStorage.getItem(BACKEND_URL_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function setSavedBackendUrl(raw: string): { ok: boolean; url: string; error?: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    try {
-      window.localStorage.removeItem(BACKEND_URL_KEY);
-    } catch {
-      // Ignore storage error
-    }
-    staticMode = isStaticHost();
-    return { ok: true, url: '' };
-  }
-  const normalized = normalizeBackendUrl(trimmed);
-  if (!normalized) {
-    return {
-      ok: false,
-      url: '',
-      error: 'Enter a valid https:// or http:// server URL (for example https://your-bot.onrender.com).',
-    };
-  }
-  try {
-    window.localStorage.setItem(BACKEND_URL_KEY, normalized);
-  } catch {
-    // Ignore storage error
-  }
-  staticMode = false;
-  return { ok: true, url: normalized };
-}
-
-let staticMode: boolean | null = null;
-
-function isStaticMode(): boolean {
-  if (getSavedBackendUrl()) return false;
-  if (staticMode !== null) return staticMode;
-  staticMode = isStaticHost();
-  return staticMode;
 }
 
 export async function apiFetch(
@@ -586,13 +529,12 @@ export async function apiFetch(
     return window.fetch(input, init);
   }
 
-  const remoteBase = getSavedBackendUrl();
-  if (remoteBase) {
+  if (isStaticHost()) {
     try {
-      const target = `${remoteBase}${pathname}${search}`;
+      const target = `${DEFAULT_BACKEND_URL}${pathname}${search}`;
       const res = await window.fetch(target, { ...init, mode: 'cors' });
       const contentType = res.headers.get('content-type') || '';
-      if (res.status === 404 && !contentType.includes('application/json')) {
+      if (!contentType.includes('application/json')) {
         return handleStaticApiRequest(pathname, init);
       }
       return res;
@@ -601,20 +543,20 @@ export async function apiFetch(
     }
   }
 
-  if (isStaticMode()) {
-    return handleStaticApiRequest(pathname, init);
-  }
-
   try {
     const res = await window.fetch(input, init);
     const contentType = res.headers.get('content-type') || '';
-    if (res.status === 404 && !contentType.includes('application/json')) {
-      staticMode = true;
-      return handleStaticApiRequest(pathname, init);
+    if (!contentType.includes('application/json')) {
+      return jsonResponse(
+        { success: false, error: 'Server is temporarily restarting. Retrying...' },
+        503
+      );
     }
     return res;
   } catch {
-    staticMode = true;
-    return handleStaticApiRequest(pathname, init);
+    return jsonResponse(
+      { success: false, error: 'Network error contacting server.' },
+      503
+    );
   }
 }

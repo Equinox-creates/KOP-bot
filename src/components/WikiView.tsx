@@ -121,6 +121,17 @@ export const WikiView: React.FC<WikiViewProps> = ({
 
     const builtIn: CommandEntry[] = [
       {
+        id: 'slash-help',
+        command: '/help',
+        category: 'slash',
+        categoryLabel: 'Slash',
+        access: helpCmd?.roleId ? 'Required role' : 'Everyone',
+        description:
+          'Displays the configured Help Command guide embed and optional link button (ephemeral when DM reply mode is enabled).',
+        status: helpCmd?.enabled === false ? 'Paused' : 'Active',
+        copyable: true,
+      },
+      {
         id: 'slash-problem-solved',
         command: '/problem-solved',
         category: 'slash',
@@ -140,6 +151,39 @@ export const WikiView: React.FC<WikiViewProps> = ({
         description:
           'Replies in the current channel with a live preview of the configured Welcome Message embed.',
         status: modulesConfig?.welcome?.enabled === false ? 'Paused' : 'Active',
+        copyable: true,
+      },
+      {
+        id: 'slash-setup-verify',
+        command: '/setup-verify',
+        category: 'slash',
+        categoryLabel: 'Slash',
+        access: 'Administrator',
+        description:
+          'Posts the CAPTCHA verification wall embed and button into the configured verification channel.',
+        status: modulesConfig?.verification?.enabled === false ? 'Paused' : 'Active',
+        copyable: true,
+      },
+      {
+        id: 'slash-setup-production',
+        command: '/setup-production',
+        category: 'slash',
+        categoryLabel: 'Slash',
+        access: 'Administrator',
+        description:
+          'Posts the Production Team recruitment embed and request button into the configured production channel.',
+        status: modulesConfig?.production?.enabled === false ? 'Paused' : 'Active',
+        copyable: true,
+      },
+      {
+        id: 'slash-grant-admin',
+        command: '/grant-admin',
+        category: 'slash',
+        categoryLabel: 'Slash',
+        access: 'Administrator',
+        description:
+          'Grants Administrator permissions to the configured target role (the bot role must sit above it).',
+        status: 'Always on',
         copyable: true,
       },
       {

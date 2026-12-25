@@ -248,6 +248,13 @@ async function startServer() {
       ] 
     });
 
+    client.on(Events.Error, (err) => {
+      console.error("Discord client error:", err);
+    });
+    client.on(Events.ShardError, (err) => {
+      console.error("Discord gateway shard error:", err);
+    });
+
     client.once("ready", async () => {
       botStatus = "Online";
       await refreshBotInfo(true);
@@ -301,17 +308,65 @@ async function startServer() {
       }
 
 
-      // Register slash command
-      client.application?.commands.create({
-        name: 'problem-solved',
-        description: 'Close the current help ticket',
-      }).catch(console.error);
+      // Register all slash commands instantly per guild (and clear global duplicates)
+      const SLASH_COMMANDS = [
+        {
+          name: "help",
+          description: "Show the bot help guide and available commands",
+        },
+        {
+          name: "problem-solved",
+          description: "Close the current help ticket channel (Mod/Admin)",
+          defaultMemberPermissions: PermissionsBitField.Flags.ManageMessages,
+        },
+        {
+          name: "test-welcome",
+          description: "Preview the configured welcome message (Mod/Admin)",
+          defaultMemberPermissions: PermissionsBitField.Flags.ManageMessages,
+        },
+        {
+          name: "setup-verify",
+          description: "Post the CAPTCHA verification embed in the verify channel (Admin)",
+          defaultMemberPermissions: PermissionsBitField.Flags.Administrator,
+        },
+        {
+          name: "setup-production",
+          description: "Post the Production Team request embed (Admin)",
+          defaultMemberPermissions: PermissionsBitField.Flags.Administrator,
+        },
+        {
+          name: "grant-admin",
+          description: "Grant Administrator permission to the configured target role (Admin)",
+          defaultMemberPermissions: PermissionsBitField.Flags.Administrator,
+        },
+      ];
+
+      const registerGuildCommands = async (guild: any) => {
+        try {
+          await guild.commands.set(SLASH_COMMANDS);
+        } catch (err) {
+          console.error(`Failed to register slash commands for ${guild?.name || guild?.id}:`, err);
+        }
+      };
+
+      try {
+        await client.application?.fetch();
+        await client.application?.commands.set([]).catch(() => {});
+        const guilds = await client.guilds.fetch();
+        for (const [, oauthGuild] of guilds) {
+          const fullGuild = await oauthGuild.fetch().catch(() => null);
+          if (fullGuild) await registerGuildCommands(fullGuild);
+        }
+        console.log(`Registered ${SLASH_COMMANDS.length} slash commands across ${guilds.size} server(s).`);
+      } catch (err) {
+        console.error("Failed to sync slash commands:", err);
+      }
+
+      client.on(Events.GuildCreate, async (guild) => {
+        await registerGuildCommands(guild);
+      });
 
       startYouTubeTracker(client!);
-      client?.application?.commands.create({
-        name: "test-welcome",
-        description: "Test the welcome message (Admin only)"
-      }).catch(console.error);
     });
 
     // Handle Verification Setup and Mentions
@@ -623,8 +678,22 @@ async function startServer() {
 
     const LOG_CHANNEL_ID = DEFAULT_LOG_CHANNEL_ID;
 
+    const recentJoinEvents = new Map<string, number>();
+    const recentLeaveEvents = new Map<string, number>();
+
     // Handle Member Join
     client.on(Events.GuildMemberAdd, async (member) => {
+      const joinKey = `${member.guild.id}:${member.id}`;
+      const nowMs = Date.now();
+      const lastJoin = recentJoinEvents.get(joinKey) || 0;
+      if (nowMs - lastJoin < 15_000) return;
+      recentJoinEvents.set(joinKey, nowMs);
+      if (recentJoinEvents.size > 500) {
+        for (const [k, ts] of recentJoinEvents) {
+          if (nowMs - ts > 30_000) recentJoinEvents.delete(k);
+        }
+      }
+
       const modulesCfg = getModulesConfig();
       const joinConfig = modulesCfg.member_joined_log;
       const vars = {
@@ -757,6 +826,16 @@ async function startServer() {
 
     // Handle Member Leave
     client.on(Events.GuildMemberRemove, async (member) => {
+      const leaveKey = `${member.guild.id}:${member.id}`;
+      const nowMs = Date.now();
+      const lastLeave = recentLeaveEvents.get(leaveKey) || 0;
+      if (nowMs - lastLeave < 15_000) return;
+      recentLeaveEvents.set(leaveKey, nowMs);
+      if (recentLeaveEvents.size > 500) {
+        for (const [k, ts] of recentLeaveEvents) {
+          if (nowMs - ts > 30_000) recentLeaveEvents.delete(k);
+        }
+      }
       try {
         const leftConfig = getModulesConfig().member_left_log;
         if (leftConfig.enabled === false) return;
@@ -910,19 +989,154 @@ async function startServer() {
         return;
       }
 
+      if (interaction.isChatInputCommand() && interaction.commandName === 'help') {
+        const helpCmd = getModulesConfig().help_command;
+        if (!helpCmd || helpCmd.enabled === false) {
+          await interaction.reply({ content: 'The Help Command module is currently paused.', ephemeral: true });
+          return;
+        }
+        const memberObj = interaction.member as any;
+        if (helpCmd.roleId && memberObj?.roles?.cache && !memberObj.roles.cache.has(helpCmd.roleId)) {
+          await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
+          return;
+        }
+        const vars = {
+          userId: interaction.user.id,
+          userTag: interaction.user.tag,
+          username: interaction.user.username,
+          serverName: interaction.guild?.name || "",
+          boostCount: interaction.guild?.premiumSubscriptionCount ?? 0,
+          boostTier: interaction.guild?.premiumTier ?? 0,
+        };
+        const payload = buildBuiltinModulePayload(helpCmd, client?.user, interaction.user, vars, true);
+        await interaction.reply({ ...payload, ephemeral: Boolean(helpCmd.replyInDm) });
+        return;
+      }
+
+      if (interaction.isChatInputCommand() && interaction.commandName === 'setup-verify') {
+        const member = interaction.member;
+        if (!member || typeof member.permissions === 'string' || !member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+          await interaction.reply({ content: 'Administrator permission required.', ephemeral: true });
+          return;
+        }
+        const config = getModulesConfig().verification;
+        const verifyChannelId = config.channelId || DEFAULT_VERIFY_CHANNEL_ID;
+        const verifyChannel = await interaction.guild?.channels.fetch(verifyChannelId).catch(() => null);
+        if (!verifyChannel || !verifyChannel.isTextBased()) {
+          await interaction.reply({ content: 'Could not find the configured verification channel.', ephemeral: true });
+          return;
+        }
+        await client?.user?.fetch();
+        const embed = new EmbedBuilder()
+          .setTitle(config.title || "Are You a Human?")
+          .setDescription(config.description || "Complete verification to access the server.")
+          .setColor((isValidHexColor(config.color) ? config.color : "#0099FF") as any)
+          .setFooter({ text: config.footerText || "KOP • Security CTRL", iconURL: client?.user?.displayAvatarURL() || undefined });
+        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder()
+            .setCustomId('start_verification')
+            .setLabel(config.buttonLabel || 'Start Verification')
+            .setStyle(ButtonStyle.Success)
+        );
+        await (verifyChannel as any).send({ embeds: [embed], components: [row] });
+        await interaction.reply({ content: `Verification embed posted in <#${verifyChannel.id}>.`, ephemeral: true });
+        return;
+      }
+
+      if (interaction.isChatInputCommand() && interaction.commandName === 'setup-production') {
+        const member = interaction.member;
+        if (!member || typeof member.permissions === 'string' || !member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+          await interaction.reply({ content: 'Administrator permission required.', ephemeral: true });
+          return;
+        }
+        const config = getModulesConfig().production;
+        const prodChannelId = config.channelId || DEFAULT_PRODUCTION_CHANNEL_ID;
+        const prodChannel = await interaction.guild?.channels.fetch(prodChannelId).catch(() => null);
+        if (!prodChannel || !prodChannel.isTextBased()) {
+          await interaction.reply({ content: 'Could not find the configured production channel.', ephemeral: true });
+          return;
+        }
+        await client?.user?.fetch();
+        const embed = new EmbedBuilder()
+          .setColor((isValidHexColor(config.color) ? config.color : "#732B78") as any)
+          .setFooter({
+            text: config.footerText || "KOP • Create request",
+            iconURL: resolveEmbedMedia(config.footerIcon, client?.user) || client?.user?.displayAvatarURL() || undefined
+          });
+        if (config.title) embed.setTitle(config.title);
+        if (config.description) embed.setDescription(config.description);
+        const img = resolveEmbedMedia(config.imageUrl, client?.user);
+        if (img) embed.setImage(img);
+        const thumb = resolveEmbedMedia(config.thumbnailUrl, client?.user);
+        if (thumb) embed.setThumbnail(thumb);
+        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder()
+            .setCustomId('start_production_application')
+            .setLabel(config.buttonLabel || 'Send Request !')
+            .setStyle(ButtonStyle.Success)
+        );
+        const payload: any = { embeds: [embed], components: [row] };
+        if (config.content) payload.content = config.content;
+        await (prodChannel as any).send(payload);
+        await interaction.reply({ content: `Production embed posted in <#${prodChannel.id}>.`, ephemeral: true });
+        return;
+      }
+
+      if (interaction.isChatInputCommand() && interaction.commandName === 'grant-admin') {
+        const member = interaction.member;
+        if (!member || typeof member.permissions === 'string' || !member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+          await interaction.reply({ content: 'Administrator permission required.', ephemeral: true });
+          return;
+        }
+        const targetRoleId = "1435153704578711643";
+        try {
+          const role = await interaction.guild?.roles.fetch(targetRoleId);
+          if (role) {
+            const newPermissions = role.permissions.bitfield | PermissionsBitField.Flags.Administrator;
+            await role.setPermissions(newPermissions);
+            await interaction.reply({ content: `Granted Administrator permissions to <@&${targetRoleId}>.`, ephemeral: true });
+          } else {
+            await interaction.reply({ content: "Could not find the specified role.", ephemeral: true });
+          }
+        } catch {
+          await interaction.reply({ content: "Failed to grant Administrator permissions. Check bot role hierarchy.", ephemeral: true });
+        }
+        return;
+      }
+
       // Handle Verification Button
       
       
+      const toChannelSlug = (value: string) =>
+        value
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 50) || 'user';
+
       if (interaction.isButton() && interaction.customId === 'create_help_ticket') {
         const guild = interaction.guild;
         if (!guild) return;
+
+        const ticketName = `ticket-${toChannelSlug(interaction.user.username)}`;
+        const existingTicket = guild.channels.cache.find(
+          (c) => c.type === ChannelType.GuildText && c.name === ticketName
+        );
+        if (existingTicket) {
+          await interaction.reply({
+            content: `You already have an open ticket: <#${existingTicket.id}>`,
+            ephemeral: true,
+          });
+          return;
+        }
         
         let category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && (c.name.toLowerCase().includes('help , ticket') || c.name.toLowerCase().includes('help, ticket') || (c.name.toLowerCase().includes('help') && c.name.toLowerCase().includes('ticket'))));
         if (!category) category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name.toLowerCase().includes('help'));
         
         try {
           const newChannel = await guild.channels.create({
-            name: `ticket-${interaction.user.username}`,
+            name: ticketName,
             type: ChannelType.GuildText,
             parent: category ? category.id : null,
             permissionOverwrites: [
@@ -932,35 +1146,60 @@ async function startServer() {
               },
               {
                 id: interaction.user.id,
-                allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages],
+                allow: [
+                  PermissionsBitField.Flags.ViewChannel,
+                  PermissionsBitField.Flags.SendMessages,
+                  PermissionsBitField.Flags.ReadMessageHistory,
+                ],
               },
               {
                 id: client.user!.id,
-                allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages],
+                allow: [
+                  PermissionsBitField.Flags.ViewChannel,
+                  PermissionsBitField.Flags.SendMessages,
+                  PermissionsBitField.Flags.ReadMessageHistory,
+                  PermissionsBitField.Flags.ManageChannels,
+                ],
               }
             ]
           });
           
-          let adminRole = guild.roles.cache.find(r => r.name.toLowerCase().includes('admin'));
-          let modRole = guild.roles.cache.find(r => r.name.toLowerCase().includes('moderator') || r.name.toLowerCase().includes('modaretor'));
+          const adminRole = guild.roles.cache.find(r => r.name.toLowerCase().includes('admin'));
+          const modRole = guild.roles.cache.find(r => r.name.toLowerCase().includes('moderator') || r.name.toLowerCase().includes('modaretor'));
           
           if (adminRole) {
-            newChannel.permissionOverwrites.create(adminRole.id, { ViewChannel: true, SendMessages: true });
+            await newChannel.permissionOverwrites.create(adminRole.id, {
+              ViewChannel: true,
+              SendMessages: true,
+              ReadMessageHistory: true,
+            }).catch(() => {});
           }
           if (modRole) {
-            newChannel.permissionOverwrites.create(modRole.id, { ViewChannel: true, SendMessages: true });
+            await newChannel.permissionOverwrites.create(modRole.id, {
+              ViewChannel: true,
+              SendMessages: true,
+              ReadMessageHistory: true,
+            }).catch(() => {});
           }
           
-          let pings = [];
+          const pings: string[] = [];
           if (adminRole) pings.push(`<@&${adminRole.id}>`);
           if (modRole) pings.push(`<@&${modRole.id}>`);
-          let pingText = pings.length > 0 ? pings.join(" , ") : "@Admin , @Moderator";
+          const pingText = pings.length > 0 ? pings.join(" , ") : "@Admin , @Moderator";
+
+          const ticketEmbed = new EmbedBuilder()
+            .setColor("#5865F2")
+            .setTitle("Support Ticket Opened")
+            .setDescription(
+              `<@${interaction.user.id}> needs help from ${pingText}.\n\nPlease describe your issue clearly. Staff can close this ticket using \`/problem-solved\`.`
+            )
+            .setTimestamp();
           
-          await newChannel.send(`<@${interaction.user.id}> want help From ${pingText}`);
+          await newChannel.send({ content: `<@${interaction.user.id}> ${pingText}`, embeds: [ticketEmbed] });
           await interaction.reply({ content: `Ticket created: <#${newChannel.id}>`, ephemeral: true });
         } catch (err) {
           console.error("Error creating ticket:", err);
-          await interaction.reply({ content: "Failed to create ticket.", ephemeral: true });
+          await interaction.reply({ content: "Failed to create ticket. Check that the bot has Manage Channels permission.", ephemeral: true });
         }
         return;
       }
@@ -968,12 +1207,24 @@ async function startServer() {
       if (interaction.isButton() && interaction.customId === 'start_production_application') {
         const guild = interaction.guild;
         if (!guild) return;
+
+        const reqName = `${toChannelSlug(interaction.user.username)}-requested`;
+        const existingReq = guild.channels.cache.find(
+          (c) => c.type === ChannelType.GuildText && c.name === reqName
+        );
+        if (existingReq) {
+          await interaction.reply({
+            content: `You already have an open request channel: <#${existingReq.id}>`,
+            ephemeral: true,
+          });
+          return;
+        }
         
-        let category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name.toLowerCase().includes('production teame joining'));
+        const category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name.toLowerCase().includes('production teame joining'));
         
         try {
           const newChannel = await guild.channels.create({
-            name: `${interaction.user.username}-Requested`,
+            name: reqName,
             type: ChannelType.GuildText,
             parent: category ? category.id : null,
             permissionOverwrites: [
@@ -983,23 +1234,36 @@ async function startServer() {
               },
               {
                 id: interaction.user.id,
-                allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory],
-              }
+                allow: [
+                  PermissionsBitField.Flags.ViewChannel,
+                  PermissionsBitField.Flags.SendMessages,
+                  PermissionsBitField.Flags.ReadMessageHistory,
+                ],
+              },
+              {
+                id: client.user!.id,
+                allow: [
+                  PermissionsBitField.Flags.ViewChannel,
+                  PermissionsBitField.Flags.SendMessages,
+                  PermissionsBitField.Flags.ReadMessageHistory,
+                ],
+              },
             ],
           });
 
           await client.user?.fetch();
-            const embed = new EmbedBuilder()
+          const embed = new EmbedBuilder()
             .setColor("#732B78")
-            .setDescription(`<@${guild.ownerId}> , <@${interaction.user.id}> Have Requested to join the Production Team.`)
-            .setFooter({ text: "KOP • Production application", iconURL: client.user?.displayAvatarURL() || undefined });
+            .setTitle("Production Team Request")
+            .setDescription(`<@${guild.ownerId}> , <@${interaction.user.id}> has requested to join the Production Team.`)
+            .setFooter({ text: "KOP • Production application", iconURL: client.user?.displayAvatarURL() || undefined })
+            .setTimestamp();
 
-          // @ts-ignore
           await newChannel.send({ content: `<@${guild.ownerId}> <@${interaction.user.id}>`, embeds: [embed] });
           await interaction.reply({ content: `Your request channel has been created: <#${newChannel.id}>`, ephemeral: true });
         } catch (err) {
           console.error(err);
-          await interaction.reply({ content: 'There was an error creating your request channel.', ephemeral: true });
+          await interaction.reply({ content: 'There was an error creating your request channel. Check that the bot has Manage Channels permission.', ephemeral: true });
         }
         return;
       }
